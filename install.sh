@@ -46,6 +46,7 @@ NODE_VERSION="${ODIN_NODE_VERSION:-${NODE_VERSION:-24.15.0}}"
 NPM_VERSION="${ODIN_NPM_VERSION:-${NPM_VERSION:-11.12.1}}"
 ANGULAR_CLI_VERSION="${ODIN_ANGULAR_CLI_VERSION:-${ANGULAR_CLI_VERSION:-22.1.6}}"
 JAVA_VERSION="${ODIN_JAVA_VERSION:-${JAVA_VERSION:-25}}"
+MAVEN_VERSION="${ODIN_MAVEN_VERSION:-${MAVEN_VERSION:-3.9.16}}"
 KAFKA_VERSION="${ODIN_KAFKA_VERSION:-${KAFKA_VERSION:-4.3.1}}"
 SCALA_VERSION="${ODIN_SCALA_VERSION:-${SCALA_VERSION:-2.13}}"
 KAFDROP_VERSION="${ODIN_KAFDROP_VERSION:-${KAFDROP_VERSION:-4.2.0}}"
@@ -387,6 +388,101 @@ ensure_java() {
   fi
 }
 
+# --- Capability: maven ------------------------------------------------------
+cap_version_maven() { echo "$MAVEN_VERSION"; }
+cap_path_maven()    { echo "$TOOLS_DIR/maven"; }
+
+maven_ver() {
+  "$1" -v 2>/dev/null | head -n 1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true
+}
+
+# Deja el Maven gestionado en el PATH (sesión + ~/.bashrc) y exporta MAVEN_HOME.
+maven_activate() {
+  local dest; dest="$(cap_path_maven)"
+  prepend_path "$dest/bin"
+  persist_path "$(win_to_posix "$dest/bin")" "Maven"
+  export MAVEN_HOME="$(win_to_posix "$dest")"
+  local bashrc="$HOME/.bashrc" marker="# odin: MAVEN_HOME"
+  if [ -f "$bashrc" ] && ! grep -qF "$marker" "$bashrc"; then
+    { echo ""; echo "$marker"; echo "export MAVEN_HOME=\"$(win_to_posix "$dest")\""; } >> "$bashrc"
+    success "MAVEN_HOME configurado en ~/.bashrc"
+  fi
+}
+
+ensure_maven() {
+  local dest; dest="$(cap_path_maven)"
+  local bin_dir="$dest/bin"
+
+  # Maven necesita un JDK: si esta shell no heredó JAVA_HOME, tomarlo del
+  # Java gestionado por Odin.
+  if [ -z "${JAVA_HOME:-}" ] && [ -d "$TOOLS_DIR/java/bin" ]; then
+    export JAVA_HOME="$(win_to_posix "$TOOLS_DIR/java")"
+  fi
+
+  # Ya instalado por Odin aunque esta shell no tenga cargado el PATH todavía.
+  local managed_mvn=""
+  if [ -x "$bin_dir/mvn" ]; then managed_mvn="$bin_dir/mvn";
+  elif [ -f "$bin_dir/mvn.cmd" ]; then managed_mvn="$bin_dir/mvn.cmd"; fi
+  if [ -n "$managed_mvn" ]; then
+    local ver; ver="$(maven_ver "$managed_mvn")"
+    case "$ver" in
+      "$MAVEN_VERSION"*)
+        success "Maven $ver ya instalado por Odin ($dest)"
+        maven_activate
+        return 0
+        ;;
+    esac
+    info "Maven $ver difiere de $MAVEN_VERSION; se reinstala."
+  fi
+
+  # Maven de sistema: se acepta solo si es exactamente la versión objetivo.
+  if command -v mvn >/dev/null 2>&1; then
+    local ver; ver="$(maven_ver "$(command -v mvn)")"
+    case "$ver" in
+      "$MAVEN_VERSION"*)
+        success "Maven $ver encontrado: $(command -v mvn)"
+        return 0
+        ;;
+    esac
+    info "Maven del sistema (${ver:-sin versión legible}) difiere de $MAVEN_VERSION; se instala el gestionado."
+  fi
+
+  local archive="apache-maven-${MAVEN_VERSION}-bin.tar.gz"
+  local url="https://dlcdn.apache.org/maven/maven-3/${MAVEN_VERSION}/binaries/${archive}"
+  local archive_url="https://archive.apache.org/dist/maven/maven-3/${MAVEN_VERSION}/binaries/${archive}"
+  local tmp="$TOOLS_DIR/${archive}"
+  info "Descargando Maven ${MAVEN_VERSION} desde Apache ..."
+  rm -f "$tmp" 2>/dev/null || true
+  if ! download "$url" "$tmp"; then
+    # dlcdn solo conserva las últimas versiones por línea; el resto vive en archive.
+    warn "dlcdn no respondió por ${MAVEN_VERSION}; probando archive.apache.org ..."
+    rm -f "$tmp" 2>/dev/null || true
+    download "$archive_url" "$tmp" || { error "Falló descarga de Maven $MAVEN_VERSION"; return 1; }
+  fi
+
+  info "Extrayendo Maven en $dest ..."
+  rm -rf "$dest" "$TOOLS_DIR/apache-maven-${MAVEN_VERSION}"
+  # Ruta relativa dentro del dir: en Windows/MSYS, un path con "C:/" hace que
+  # GNU tar lo interprete como host remoto (mismo cuidado que en Kafka).
+  if ! (cd "$TOOLS_DIR" && tar -xzf "$archive"); then
+    rm -f "$tmp" 2>/dev/null || true
+    error "No se pudo extraer Maven. Necesitás 'tar' (incluido en Git Bash)."
+    return 1
+  fi
+  mv "$TOOLS_DIR/apache-maven-${MAVEN_VERSION}" "$dest"
+  rm -f "$tmp"
+  [ "$PLATFORM" = "windows" ] || chmod +x "$dest/bin/mvn" 2>/dev/null || true
+
+  maven_activate
+  hash -r 2>/dev/null || true
+  if command -v mvn >/dev/null 2>&1; then
+    success "Maven listo: $(mvn -v 2>/dev/null | head -n 1 | tr -d '\r')"
+  else
+    error "Maven instalado en $dest pero no quedó en PATH. Revisá $bin_dir"
+    return 1
+  fi
+}
+
 # --- Capability: awscli ---------------------------------------------------
 cap_version_awscli() { echo "managed"; }
 cap_path_awscli()    { echo "$TOOLS_DIR/python"; } # installed via python pip
@@ -502,6 +598,7 @@ cap_norm() {
     session-manager|session_manager|ssm) echo "session-manager" ;;
     angular|angular-cli|ng) echo "angular" ;;
     nodejs) echo "node" ;;
+    mvn) echo "maven" ;;
     *) echo "$1" ;;
   esac
 }
@@ -513,6 +610,7 @@ cap_version() {
     npm) cap_version_npm ;;
     angular) cap_version_angular ;;
     java) cap_version_java ;;
+    maven) cap_version_maven ;;
     awscli) cap_version_awscli ;;
     session-manager) cap_version_session_manager ;;
     kafka) cap_version_kafka ;;
@@ -527,6 +625,7 @@ cap_path() {
     npm) cap_path_npm ;;
     angular) cap_path_angular ;;
     java) cap_path_java ;;
+    maven) cap_path_maven ;;
     awscli) cap_path_awscli ;;
     session-manager) cap_path_session_manager ;;
     kafka) cap_path_kafka ;;
@@ -541,6 +640,7 @@ cap_ensure() {
     npm) ensure_npm ;;
     angular) ensure_angular ;;
     java) ensure_java ;;
+    maven) ensure_maven ;;
     awscli) ensure_awscli ;;
     session-manager) ensure_session_manager ;;
     kafka) ensure_kafka ;;
@@ -548,7 +648,7 @@ cap_ensure() {
   esac
 }
 
-KNOWN_CAPS="python node npm angular java awscli session-manager kafka"
+KNOWN_CAPS="python node npm angular java maven awscli session-manager kafka"
 
 is_known_cap() {
   local c; for c in $KNOWN_CAPS; do [ "$c" = "$1" ] && return 0; done; return 1
