@@ -15,7 +15,7 @@ Bootstrap/runtime manager compartido (source of truth) para herramientas del eco
 # Asegurar dependencias para un consumidor
 bash <(curl -fsSL https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) \
   --service horus-devtool \
-  --need python,node,npm,angular,java,awscli,session-manager,kafka
+  --need python,node,npm,angular,java,maven,awscli,session-manager,kafka
 
 # Desregistrar consumidor (GC elimina deps sin consumidores)
 bash <(curl -fsSL https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) \
@@ -27,7 +27,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/x-aolivares/odin-devtool/mas
 
 ## Capacidades
 
-`python`, `node`, `npm`, `angular`, `java`, `awscli`, `session-manager`, `kafka`
+`python`, `node`, `npm`, `angular`, `java`, `maven`, `awscli`, `session-manager`, `kafka`
 
 ## Estado
 
