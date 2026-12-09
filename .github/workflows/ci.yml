@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+    branches: [master, development, 'release/**', 'feature/**']
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shell:
+    name: Shell (syntax + smoke)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: bash syntax
+        run: bash -n install.sh
+      - name: smoke help/list
+        run: |
+          bash install.sh --help
+          bash install.sh --list

@@ -1,0 +1,729 @@
+#!/usr/bin/env bash
+# Odin - shared devtool bootstrap/runtime manager (source of truth)
+# Usage:
+#   install.sh --service <name> --need python,node,...
+#   install.sh --service <name> --release
+#   install.sh --list
+set -uo pipefail
+
+ODIN_HOME_DEFAULT="$HOME/.odin"
+ODIN_HOME="${ODIN_HOME:-$ODIN_HOME_DEFAULT}"
+TOOLS_DIR="$ODIN_HOME/tools"
+STATE_DIR="$ODIN_HOME/state/deps"
+LOG_DIR="$ODIN_HOME/logs"
+
+# --- Colors ---------------------------------------------------------------
+if [ -t 1 ]; then
+  C_GREEN=$'\033[0;32m'; C_YELLOW=$'\033[1;33m'; C_RED=$'\033[0;31m'
+  C_CYAN=$'\033[0;36m'; C_BOLD=$'\033[1m'; C_RESET=$'\033[0m'
+else
+  C_GREEN=""; C_YELLOW=""; C_RED=""; C_CYAN=""; C_BOLD=""; C_RESET=""
+fi
+info()    { printf '%s[odin]%s %s\n' "$C_CYAN" "$C_RESET" "$*"; }
+success() { printf '%s[ok]%s   %s\n' "$C_GREEN" "$C_RESET" "$*"; }
+warn()    { printf '%s[warn]%s %s\n' "$C_YELLOW" "$C_RESET" "$*" >&2; }
+error()   { printf '%s[err]%s  %s\n' "$C_RED" "$C_RESET" "$*" >&2; }
+die()     { error "$*"; exit 1; }
+
+# --- Platform -------------------------------------------------------------
+case "$(uname -s 2>/dev/null || echo unknown)" in
+  MINGW*|MSYS*|CYGWIN*|Windows_NT) PLATFORM="windows" ;;
+  Darwin*)                          PLATFORM="mac" ;;
+  Linux*)                           PLATFORM="linux" ;;
+  *)                                PLATFORM="linux" ;;
+esac
+case "$(uname -m 2>/dev/null || echo x86_64)" in
+  x86_64|amd64|AMD64) ARCH_NORM="x64" ;;
+  arm64|aarch64)      ARCH_NORM="arm64" ;;
+  *)                  ARCH_NORM="x64" ;;
+esac
+
+mkdir -p "$TOOLS_DIR" "$STATE_DIR" "$LOG_DIR"
+
+# --- Toolchain (source of truth) -----------------------------------------
+PYTHON_VERSION="${ODIN_PYTHON_VERSION:-${PYTHON_VERSION:-3.14.3}}"
+NODE_VERSION="${ODIN_NODE_VERSION:-${NODE_VERSION:-24.15.0}}"
+NPM_VERSION="${ODIN_NPM_VERSION:-${NPM_VERSION:-11.12.1}}"
+ANGULAR_CLI_VERSION="${ODIN_ANGULAR_CLI_VERSION:-${ANGULAR_CLI_VERSION:-22.1.6}}"
+JAVA_VERSION="${ODIN_JAVA_VERSION:-${JAVA_VERSION:-25}}"
+KAFKA_VERSION="${ODIN_KAFKA_VERSION:-${KAFKA_VERSION:-4.3.1}}"
+SCALA_VERSION="${ODIN_SCALA_VERSION:-${SCALA_VERSION:-2.13}}"
+KAFDROP_VERSION="${ODIN_KAFDROP_VERSION:-${KAFDROP_VERSION:-4.2.0}}"
+
+win_to_posix() {
+  local p="$1"
+  if command -v cygpath >/dev/null 2>&1; then cygpath -u "$p"; return; fi
+  if [[ "$p" =~ ^([A-Za-z]):[\/](.*)$ ]]; then
+    local drive="${BASH_REMATCH[1],,}" rest="${BASH_REMATCH[2]}"
+    printf '/%s/%s' "$drive" "${rest//\//}"
+  else
+    printf '%s' "$p"
+  fi
+}
+
+prepend_path() {
+  local dir="$1"
+  [ -d "$dir" ] || return 0
+  case ":$PATH:" in *":$dir:"*) ;; *) export PATH="$dir:$PATH" ;; esac
+}
+
+persist_path() {
+  local posix_dir="$1" label="$2"
+  local bashrc="$HOME/.bashrc" marker="# odin: $label"
+  [ -f "$bashrc" ] || touch "$bashrc"
+  if grep -qF "$marker" "$bashrc"; then return 0; fi
+  {
+    echo ""
+    echo "$marker"
+    echo "if [ -d \"$posix_dir\" ]; then"
+    echo "  case \":\$PATH:\" in *:\"$posix_dir\":*) ;; *) export PATH=\"$posix_dir:\$PATH\" ;; esac"
+    echo "fi"
+  } >> "$bashrc"
+  success "PATH persistido en ~/.bashrc ($label)"
+}
+
+download() {
+  local url="$1" out="$2"
+  if command -v curl >/dev/null 2>&1; then curl -fL --retry 3 --retry-delay 1 -o "$out" "$url"
+  elif command -v wget >/dev/null 2>&1; then wget -O "$out" "$url"
+  else die "No hay curl ni wget para descargar: $url"; fi
+}
+
+# --- Registry (plain text, no python/jq dependency) ----------------------
+reg_file() { printf '%s/%s.state' "$STATE_DIR" "$1"; }
+
+reg_get_field() {
+  local cap="$1" key="$2" f; f="$(reg_file "$cap")"
+  [ -f "$f" ] || return 0
+  grep -E "^${key}=" "$f" 2>/dev/null | tail -n1 | cut -d= -f2- || true
+}
+
+reg_list_consumers() {
+  local cap="$1" f; f="$(reg_file "$cap")"
+  [ -f "$f" ] || return 0
+  grep -E '^consumer=' "$f" 2>/dev/null | cut -d= -f2- || true
+}
+
+reg_write() {
+  local cap="$1" version="$2" path="$3"; shift 3
+  local f tmp; f="$(reg_file "$cap")"; tmp="${f}.tmp.$$"
+  {
+    printf 'name=%s\n' "$cap"
+    printf 'version=%s\n' "$version"
+    printf 'path=%s\n' "$path"
+    for c in "$@"; do [ -n "$c" ] && printf 'consumer=%s\n' "$c"; done
+  } > "$tmp"
+  mv -f "$tmp" "$f"
+}
+
+reg_add_consumer() {
+  local cap="$1" svc="$2" version="$3" path="$4"
+  local -a consumers=()
+  if [ -f "$(reg_file "$cap")" ]; then
+    while IFS= read -r line; do [ -n "$line" ] && consumers+=("$line"); done < <(reg_list_consumers "$cap")
+  fi
+  local exists=0
+  for c in "${consumers[@]+"${consumers[@]}"}"; do [ "$c" = "$svc" ] && exists=1; done
+  [ "$exists" -eq 0 ] && consumers+=("$svc")
+  reg_write "$cap" "$version" "$path" ${consumers[@]+"${consumers[@]}"}
+}
+
+reg_remove_consumer() {
+  local cap="$1" svc="$2" f; f="$(reg_file "$cap")"
+  [ -f "$f" ] || return 0
+  local version path
+  version="$(reg_get_field "$cap" version)"
+  path="$(reg_get_field "$cap" path)"
+  local -a keep=()
+  while IFS= read -r c; do
+    [ -n "$c" ] && [ "$c" != "$svc" ] && keep+=("$c")
+  done < <(reg_list_consumers "$cap")
+  reg_write "$cap" "$version" "$path" ${keep[@]+"${keep[@]}"}
+}
+
+reg_consumer_count() {
+  local cap="$1"
+  local n; n="$(reg_list_consumers "$cap" | grep -c . 2>/dev/null || true)"
+  echo "${n:-0}"
+}
+# --- Capability: python ---------------------------------------------------
+cap_version_python() { echo "$PYTHON_VERSION"; }
+cap_path_python()    { echo "$TOOLS_DIR/python"; }
+
+ensure_python() {
+  local dest; dest="$(cap_path_python)"
+  local pyexe
+  if [ "$PLATFORM" = "windows" ]; then pyexe="$dest/python.exe"; else pyexe="$dest/bin/python3"; fi
+  if [ -x "$pyexe" ]; then
+    local ver; ver="$($pyexe -V 2>&1 | awk '{print $2}' || true)"
+    if [[ "$ver" == "$PYTHON_VERSION"* ]]; then
+      success "Python $ver ya instalado ($pyexe)"
+      prepend_path "$(dirname "$pyexe")"
+      [ "$PLATFORM" != "windows" ] && prepend_path "$dest/bin"
+      return 0
+    fi
+    info "Python $ver difiere de $PYTHON_VERSION; se reinstala."
+  fi
+  info "Instalando Python $PYTHON_VERSION ..."
+  mkdir -p "$dest"
+  case "$PLATFORM" in
+    windows)
+      local arch_tag="amd64"; [ "$ARCH_NORM" = "arm64" ] && arch_tag="arm64"
+      local url="https://www.python.org/ftp/python/${PYTHON_VERSION}/python-${PYTHON_VERSION}-embed-${arch_tag}.zip"
+      local tmp="$TOOLS_DIR/python-embed.zip"
+      download "$url" "$tmp"
+      if command -v unzip >/dev/null 2>&1; then unzip -qo "$tmp" -d "$dest"
+      elif command -v powershell.exe >/dev/null 2>&1; then
+        powershell.exe -NoProfile -Command "Expand-Archive -Force -Path '$(cygpath -w "$tmp" 2>/dev/null || echo "$tmp")' -DestinationPath '$(cygpath -w "$dest" 2>/dev/null || echo "$dest")'"
+      else rm -f "$tmp"; error "Necesito unzip o PowerShell para extraer Python"; return 1; fi
+      rm -f "$tmp"
+      # enable site-packages in embedded python
+      local pth; pth="$(ls "$dest"/python*._pth 2>/dev/null | head -n1 || true)"
+      if [ -n "$pth" ]; then
+        grep -q '^import site' "$pth" || echo 'import site' >> "$pth"
+        grep -q '^Lib\site-packages' "$pth" || echo 'Lib\site-packages' >> "$pth"
+      fi
+      # ensure pip
+      local getpip="$TOOLS_DIR/get-pip.py"
+      download "https://bootstrap.pypa.io/get-pip.py" "$getpip"
+      "$dest/python.exe" "$getpip" --no-warn-script-location >/dev/null
+      rm -f "$getpip"
+      prepend_path "$dest"
+      prepend_path "$dest/Scripts"
+      persist_path "$(win_to_posix "$dest")" "Odin Python"
+      persist_path "$(win_to_posix "$dest/Scripts")" "Odin Python Scripts"
+      ;;
+    mac|linux)
+      # Use prebuilt if available via uv-like simple route: rely on system package manager is not allowed; fallback to python.org build is complex.
+      # Pragmatic: try python.org tarball build? too heavy. Instead use the official standalone builds (indygreg) pattern is non-trivial.
+      # Minimal pragmatic approach: if system python3 matches, symlink/wrap; else instruct.
+      if command -v python3 >/dev/null 2>&1; then
+        local sysver; sysver="$(python3 -V 2>&1 | awk '{print $2}' || true)"
+        if [[ "$sysver" == "$PYTHON_VERSION"* ]]; then
+          mkdir -p "$dest/bin"
+          ln -sf "$(command -v python3)" "$dest/bin/python3"
+          prepend_path "$dest/bin"
+          persist_path "$(win_to_posix "$dest/bin")" "Odin Python"
+          success "Python del sistema cumple ($sysver)"; return 0
+        fi
+      fi
+      error "Instalación automática de Python $PYTHON_VERSION en $PLATFORM no implementada en v1; instalalo y reintentá."; return 1
+      ;;
+  esac
+  hash -r 2>/dev/null || true
+  success "Python $PYTHON_VERSION instalado"
+}
+# --- Capability: node -----------------------------------------------------
+cap_version_node() { echo "$NODE_VERSION"; }
+cap_path_node()    { echo "$TOOLS_DIR/node"; }
+
+ensure_node() {
+  local dest; dest="$(cap_path_node)"
+  local nodecmd="$dest/node"
+  [ "$PLATFORM" = "windows" ] && nodecmd="$dest/node.exe"
+  if [ -x "$nodecmd" ]; then
+    local ver; ver="$($nodecmd -v 2>/dev/null | tr -d 'v\r' || true)"
+    if [[ "$ver" == "$NODE_VERSION"* ]]; then
+      success "Node $ver ya instalado"
+      prepend_path "$dest"
+      return 0
+    fi
+    info "Node $ver difiere de $NODE_VERSION; se reinstala."
+  fi
+  info "Instalando Node $NODE_VERSION ..."
+  mkdir -p "$dest"
+  case "$PLATFORM" in
+    windows)
+      local arch_tag="$ARCH_NORM" # x64 / arm64
+      local url="https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-win-${arch_tag}.zip"
+      local tmp="$TOOLS_DIR/node.zip"
+      download "$url" "$tmp"
+      local extract="$TOOLS_DIR/node-extract"
+      rm -rf "$extract"; mkdir -p "$extract"
+      if command -v unzip >/dev/null 2>&1; then unzip -qo "$tmp" -d "$extract"
+      elif command -v powershell.exe >/dev/null 2>&1; then
+        powershell.exe -NoProfile -Command "Expand-Archive -Force -Path '$(cygpath -w "$tmp" 2>/dev/null || echo "$tmp")' -DestinationPath '$(cygpath -w "$extract" 2>/dev/null || echo "$extract")'"
+      else rm -f "$tmp"; error "Necesito unzip o PowerShell para extraer Node"; return 1; fi
+      rm -f "$tmp"
+      local inner; inner="$(find "$extract" -mindepth 1 -maxdepth 1 -type d | head -n1 || true)"
+      rm -rf "$dest"; mv "$inner" "$dest"; rm -rf "$extract"
+      prepend_path "$dest"
+      persist_path "$(win_to_posix "$dest")" "Odin Node"
+      ;;
+    mac)
+      local arch_tag="x64"; [ "$ARCH_NORM" = "arm64" ] && arch_tag="arm64"
+      local url="https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-darwin-${arch_tag}.tar.gz"
+      local tmp="$TOOLS_DIR/node.tar.gz"
+      download "$url" "$tmp"
+      local extract="$TOOLS_DIR/node-extract"
+      rm -rf "$extract"; mkdir -p "$extract"
+      tar -xzf "$tmp" -C "$extract"; rm -f "$tmp"
+      local inner; inner="$(find "$extract" -mindepth 1 -maxdepth 1 -type d | head -n1 || true)"
+      rm -rf "$dest"; mv "$inner" "$dest"; rm -rf "$extract"
+      prepend_path "$dest/bin"; persist_path "$(win_to_posix "$dest/bin")" "Odin Node"
+      ;;
+    linux)
+      local arch_tag="x64"; [ "$ARCH_NORM" = "arm64" ] && arch_tag="arm64"
+      local url="https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${arch_tag}.tar.xz"
+      local tmp="$TOOLS_DIR/node.tar.xz"
+      download "$url" "$tmp"
+      local extract="$TOOLS_DIR/node-extract"
+      rm -rf "$extract"; mkdir -p "$extract"
+      tar -xJf "$tmp" -C "$extract"; rm -f "$tmp"
+      local inner; inner="$(find "$extract" -mindepth 1 -maxdepth 1 -type d | head -n1 || true)"
+      rm -rf "$dest"; mv "$inner" "$dest"; rm -rf "$extract"
+      prepend_path "$dest/bin"; persist_path "$(win_to_posix "$dest/bin")" "Odin Node"
+      ;;
+  esac
+  hash -r 2>/dev/null || true
+  success "Node $(node -v 2>/dev/null | tr -d '\r') instalado"
+}
+
+# --- Capability: npm ------------------------------------------------------
+cap_version_npm() { echo "$NPM_VERSION"; }
+cap_path_npm()    { echo "$(cap_path_node)"; }
+
+ensure_npm() {
+  if ! command -v npm >/dev/null 2>&1; then error "npm no disponible (instalá node primero)"; return 1; fi
+  local current; current="$(npm -v 2>/dev/null | tr -d '\r' || true)"
+  if [ "$current" = "$NPM_VERSION" ]; then
+    success "npm $current (ok)"; return 0
+  fi
+  info "Ajustando npm a $NPM_VERSION (actual: ${current:-ninguna}) ..."
+  npm install -g "npm@${NPM_VERSION}" >/dev/null 2>&1 || { warn "No se pudo fijar npm@$NPM_VERSION"; return 0; }
+  hash -r 2>/dev/null || true
+  success "npm $(npm -v 2>/dev/null | tr -d '\r') listo"
+}
+
+# --- Capability: angular --------------------------------------------------
+cap_version_angular() { echo "$ANGULAR_CLI_VERSION"; }
+cap_path_angular()    { echo "$(cap_path_node)"; }
+
+ensure_angular() {
+  if ! command -v npm >/dev/null 2>&1; then error "npm no disponible (instalá node/npm primero)"; return 1; fi
+  local current
+  current="$(npm list -g --depth=0 @angular/cli 2>/dev/null | grep -oE '@angular/cli@[0-9]+\.[0-9]+\.[0-9]+' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
+  if [ "$current" = "$ANGULAR_CLI_VERSION" ]; then success "Angular CLI $current (ok)"; return 0; fi
+  [ -n "$current" ] && info "Angular CLI $current difiere del objetivo $ANGULAR_CLI_VERSION; se ajustará."
+  info "Instalando Angular CLI @${ANGULAR_CLI_VERSION} ..."
+  npm install -g "@angular/cli@${ANGULAR_CLI_VERSION}" || { error "Falló instalación de Angular CLI"; return 1; }
+  hash -r 2>/dev/null || true
+  local installed
+  installed="$(npm list -g --depth=0 @angular/cli 2>/dev/null | grep -oE '@angular/cli@[0-9]+\.[0-9]+\.[0-9]+' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
+  if [ "$installed" = "$ANGULAR_CLI_VERSION" ]; then success "Angular CLI $installed instalado"
+  else warn "Angular CLI no se pudo confirmar (detectado: ${installed:-ninguno})"; fi
+}
+# --- Capability: java -----------------------------------------------------
+cap_version_java() { echo "$JAVA_VERSION"; }
+cap_path_java()    { echo "$TOOLS_DIR/java"; }
+
+ensure_java() {
+  local required_major="$JAVA_VERSION" dest; dest="$(cap_path_java)"
+  if command -v java >/dev/null 2>&1; then
+    local ver; ver="$(java -version 2>&1 | head -n 1 || true)"
+    success "Java encontrado: ${ver}"
+    return 0
+  fi
+  local api_os api_arch archive ext
+  case "$PLATFORM" in
+    windows) api_os="windows"; ext="zip" ;;
+    mac)     api_os="mac";     ext="tar.gz" ;;
+    *)       api_os="linux";   ext="tar.gz" ;;
+  esac
+  case "$ARCH_NORM" in
+    arm64) api_arch="aarch64" ;;
+    *)     api_arch="x64" ;;
+  esac
+  local url="https://api.adoptium.net/v3/binary/latest/${required_major}/ga/${api_os}/${api_arch}/jdk/hotspot/normal/eclipse"
+  local tmp="$TOOLS_DIR/java-download.${ext}"
+  info "Descargando Java ${required_major} (Temurin, ${api_os}-${api_arch}) ..."
+  rm -f "$tmp" 2>/dev/null || true
+  download "$url" "$tmp" || { error "Falló descarga de Java"; return 1; }
+  info "Extrayendo Java en $dest ..."
+  rm -rf "$dest"; mkdir -p "$dest"
+  if [ "$ext" = "zip" ]; then
+    if command -v unzip >/dev/null 2>&1; then unzip -qo "$tmp" -d "$dest"
+    elif command -v powershell.exe >/dev/null 2>&1; then
+      powershell.exe -NoProfile -Command "Expand-Archive -Force -Path '$(cygpath -w "$tmp" 2>/dev/null || echo "$tmp")' -DestinationPath '$(cygpath -w "$dest" 2>/dev/null || echo "$dest")'"
+    else rm -f "$tmp"; error "Necesito unzip o PowerShell para extraer Java"; return 1; fi
+  else
+    tar -xzf "$tmp" -C "$dest"
+  fi
+  rm -f "$tmp"
+  local inner; inner="$(find "$dest" -mindepth 1 -maxdepth 1 -type d | head -n 1 || true)"
+  if [ -n "$inner" ] && [ -d "$inner/bin" ]; then
+    local tmpdir="$TOOLS_DIR/.java-tmp"; rm -rf "$tmpdir"; mv "$inner" "$tmpdir"; rm -rf "$dest"; mv "$tmpdir" "$dest"
+  fi
+  local bin_dir="$dest/bin"
+  if [ -d "$bin_dir" ]; then
+    prepend_path "$bin_dir"
+    persist_path "$(win_to_posix "$bin_dir")" "Java"
+    export JAVA_HOME="$(win_to_posix "$dest")"
+    local bashrc="$HOME/.bashrc" marker="# odin: JAVA_HOME"
+    if [ -f "$bashrc" ] && ! grep -qF "$marker" "$bashrc"; then
+      { echo ""; echo "$marker"; echo "export JAVA_HOME=\"$(win_to_posix "$dest")\""; } >> "$bashrc"
+      success "JAVA_HOME configurado en ~/.bashrc"
+    fi
+    hash -r 2>/dev/null || true
+    if command -v java >/dev/null 2>&1; then success "Java listo: $(java -version 2>&1 | head -n 1)"
+    else warn "Java instalado en $dest pero no quedó en PATH. Revisá $bin_dir"; fi
+  else
+    error "No se encontró bin/java dentro de $dest"; return 1
+  fi
+}
+
+# --- Capability: awscli ---------------------------------------------------
+cap_version_awscli() { echo "managed"; }
+cap_path_awscli()    { echo "$TOOLS_DIR/python"; } # installed via python pip
+
+ensure_awscli() {
+  if command -v aws >/dev/null 2>&1 && aws --version >/dev/null 2>&1; then
+    success "AWS CLI encontrado: $(aws --version 2>&1 | head -n 1)"
+    return 0
+  fi
+  local py=""
+  if command -v python3 >/dev/null 2>&1; then py="python3"
+  elif command -v python >/dev/null 2>&1; then py="python"
+  elif [ -x "$TOOLS_DIR/python/python.exe" ]; then py="$TOOLS_DIR/python/python.exe"
+  else error "Python no disponible para instalar awscli"; return 1; fi
+  info "Instalando AWS CLI (pip, usuario) ..."
+  "$py" -m pip install --upgrade "awscli>=1.45.0" || { error "No se pudo instalar awscli"; return 1; }
+  hash -r 2>/dev/null || true
+  if command -v aws >/dev/null 2>&1; then success "AWS CLI listo: $(aws --version 2>&1 | head -n 1)"
+  else warn "awscli instalado pero 'aws' no quedó en PATH (revisá Scripts/bin de Python)"; fi
+}
+
+# --- Capability: session-manager -----------------------------------------
+cap_version_session_manager() { echo "latest"; }
+cap_path_session_manager()    { echo "$TOOLS_DIR/session-manager-plugin"; }
+
+ensure_session_manager() {
+  if command -v session-manager-plugin >/dev/null 2>&1; then
+    success "session-manager-plugin encontrado: $(command -v session-manager-plugin)"; return 0
+  fi
+  local dest; dest="$(cap_path_session_manager)"; mkdir -p "$dest"
+  local sm_arch="$ARCH_NORM"; [ "$sm_arch" = "x64" ] && sm_arch="64bit" || sm_arch="arm64"
+  if [ "$PLATFORM" = "windows" ]; then
+    local url="https://s3.amazonaws.com/session-manager-downloads/plugin/latest/windows/SessionManagerPlugin.zip"
+    local tmp="$dest/session-manager-plugin.zip"
+    info "Descargando Session Manager Plugin (zip) ..."
+    download "$url" "$tmp" || { error "Falló descarga de session-manager-plugin"; return 1; }
+    info "Extrayendo Session Manager Plugin ..."
+    if command -v unzip >/dev/null 2>&1; then unzip -qo "$tmp" -d "$dest"
+    elif command -v powershell.exe >/dev/null 2>&1; then
+      powershell.exe -NoProfile -Command "Expand-Archive -Force -Path '$(cygpath -w "$tmp" 2>/dev/null || echo "$tmp")' -DestinationPath '$(cygpath -w "$dest" 2>/dev/null || echo "$dest")'"
+    else rm -f "$tmp"; error "Necesito unzip o PowerShell"; return 1; fi
+    rm -f "$tmp"
+    # inner package.zip
+    if [ -f "$dest/package.zip" ]; then
+      if command -v unzip >/dev/null 2>&1; then unzip -qo "$dest/package.zip" -d "$dest"
+      elif command -v powershell.exe >/dev/null 2>&1; then
+        powershell.exe -NoProfile -Command "Expand-Archive -Force -Path '$(cygpath -w "$dest/package.zip" 2>/dev/null || echo "$dest/package.zip")' -DestinationPath '$(cygpath -w "$dest" 2>/dev/null || echo "$dest")'"
+      fi
+    fi
+    local p
+    for p in "$dest/bin" "$dest" "$dest/SessionManagerPlugin/bin"; do
+      if [ -f "$p/session-manager-plugin.exe" ]; then
+        prepend_path "$p"; persist_path "$(win_to_posix "$p")" "Session Manager Plugin"; break
+      fi
+    done
+  else
+    # linux/mac simple fallback
+    local os="linux"; [ "$PLATFORM" = "mac" ] && os="mac"
+    local arch_tag="64bit"; [ "$ARCH_NORM" = "arm64" ] && arch_tag="arm64"
+    local url="https://s3.amazonaws.com/session-manager-downloads/plugin/latest/${os}_${arch_tag}/session-manager-plugin.deb"
+    warn "Instalación automática de session-manager-plugin en $PLATFORM no totalmente soportada en v1; instalalo manualmente si lo necesitás."
+    return 0
+  fi
+  hash -r 2>/dev/null || true
+  if command -v session-manager-plugin >/dev/null 2>&1; then success "session-manager-plugin listo"
+  else warn "session-manager-plugin no quedó en PATH. Revisá $dest/bin"; fi
+}
+
+# --- Capability: kafka (server+ui artifacts) ------------------------------
+cap_version_kafka() { echo "$KAFKA_VERSION"; }
+cap_path_kafka()    { echo "$TOOLS_DIR/kafka"; }
+
+ensure_kafka() {
+  local dest; dest="$(cap_path_kafka)"
+  local kafka_core="$dest/kafka-core" kafka_ui="$dest/kafka-ui"
+  mkdir -p "$kafka_core" "$kafka_ui"
+  local tgz="kafka_${SCALA_VERSION}-${KAFKA_VERSION}.tgz"
+  local url="https://dlcdn.apache.org/kafka/${KAFKA_VERSION}/${tgz}"
+  if [ ! -d "$kafka_core/bin" ]; then
+    info "Instalando Kafka ${KAFKA_VERSION} ..."
+    local tmp="$dest/$tgz"
+    download "$url" "$tmp" || { error "Falló descarga de Kafka"; return 1; }
+    tar -xzf "$tmp" -C "$dest"
+    local extracted="$dest/kafka_${SCALA_VERSION}-${KAFKA_VERSION}"
+    if [ -d "$extracted" ]; then rm -rf "$kafka_core"; mv "$extracted" "$kafka_core"; fi
+    rm -f "$tmp"
+    mkdir -p "$kafka_core/config/kraft"
+    if [ -f "$kafka_core/config/server.properties" ] && [ ! -f "$kafka_core/config/kraft/server.properties" ]; then
+      cp "$kafka_core/config/server.properties" "$kafka_core/config/kraft/server.properties"
+    fi
+    success "Kafka ${KAFKA_VERSION} instalado"
+  else
+    success "Kafka ya presente ($kafka_core)"
+  fi
+  if [ ! -f "$kafka_ui/main.jar" ]; then
+    info "Instalando Kafdrop UI ${KAFDROP_VERSION} ..."
+    download "https://github.com/obsidiandynamics/kafdrop/releases/download/${KAFDROP_VERSION}/kafdrop-${KAFDROP_VERSION}.jar" "$kafka_ui/main.jar" \
+      || { error "Falló descarga de Kafdrop"; return 1; }
+    success "Kafdrop UI ${KAFDROP_VERSION} instalado"
+  else
+    success "Kafdrop UI ya presente"
+  fi
+}
+# --- Capability dispatch --------------------------------------------------
+cap_norm() {
+  case "$1" in
+    aws|aws-cli) echo "awscli" ;;
+    session-manager|session_manager|ssm) echo "session-manager" ;;
+    angular|angular-cli|ng) echo "angular" ;;
+    nodejs) echo "node" ;;
+    *) echo "$1" ;;
+  esac
+}
+
+cap_version() {
+  case "$1" in
+    python) cap_version_python ;;
+    node) cap_version_node ;;
+    npm) cap_version_npm ;;
+    angular) cap_version_angular ;;
+    java) cap_version_java ;;
+    awscli) cap_version_awscli ;;
+    session-manager) cap_version_session_manager ;;
+    kafka) cap_version_kafka ;;
+    *) echo "unknown" ;;
+  esac
+}
+
+cap_path() {
+  case "$1" in
+    python) cap_path_python ;;
+    node) cap_path_node ;;
+    npm) cap_path_npm ;;
+    angular) cap_path_angular ;;
+    java) cap_path_java ;;
+    awscli) cap_path_awscli ;;
+    session-manager) cap_path_session_manager ;;
+    kafka) cap_path_kafka ;;
+    *) echo "$TOOLS_DIR/$1" ;;
+  esac
+}
+
+cap_ensure() {
+  case "$1" in
+    python) ensure_python ;;
+    node) ensure_node ;;
+    npm) ensure_npm ;;
+    angular) ensure_angular ;;
+    java) ensure_java ;;
+    awscli) ensure_awscli ;;
+    session-manager) ensure_session_manager ;;
+    kafka) ensure_kafka ;;
+    *) error "Capacidad desconocida: $1"; return 2 ;;
+  esac
+}
+
+KNOWN_CAPS="python node npm angular java awscli session-manager kafka"
+
+is_known_cap() {
+  local c; for c in $KNOWN_CAPS; do [ "$c" = "$1" ] && return 0; done; return 1
+}
+
+# --- Ensure (modular, per-dep) --------------------------------------------
+ensure_one() {
+  local cap="$1" service="$2"
+  local version path
+  version="$(cap_version "$cap")"
+  path="$(cap_path "$cap")"
+
+  info "[$cap] asegurando (version objetivo: $version) para servicio '$service' ..."
+  if cap_ensure "$cap"; then
+    # upsert consumer only on success
+    if reg_add_consumer "$cap" "$service" "$version" "$path"; then
+      success "[$cap] OK (registrado: $service)"
+      return 0
+    else
+      error "[$cap] instalado pero falló el registro de consumidor"
+      return 1
+    fi
+  else
+    error "[$cap] FALLÓ (servicio '$service' NO registrado para esta capacidad)"
+    return 1
+  fi
+}
+
+# --- Release (desregistrar + GC) -----------------------------------------
+release_service() {
+  local service="$1"
+  info "Liberando consumidor '$service' ..."
+  local f cap count
+  local -a removed=() kept=() gc_failed=()
+
+  # 1) desmarcar de inmediato en todas las deps
+  for f in "$STATE_DIR"/*.state; do
+    [ -f "$f" ] || continue
+    cap="$(basename "$f" .state)"
+    if reg_list_consumers "$cap" | grep -qFx "$service"; then
+      reg_remove_consumer "$cap" "$service"
+      info "[$cap] consumidor '$service' desregistrado"
+    fi
+  done
+
+  # 2) garbage-collect deps sin consumidores
+  for f in "$STATE_DIR"/*.state; do
+    [ -f "$f" ] || continue
+    cap="$(basename "$f" .state)"
+    count="$(reg_consumer_count "$cap")"
+    if [ "${count:-0}" -eq 0 ]; then
+      local path; path="$(reg_get_field "$cap" path)"
+      if [ -n "$path" ] && [ -e "$path" ]; then
+        info "[$cap] sin consumidores -> eliminando $path"
+        if rm -rf "$path"; then
+          rm -f "$f"
+          removed+=("$cap")
+          success "[$cap] eliminado"
+        else
+          gc_failed+=("$cap")
+          warn "[$cap] sin consumidores pero no se pudo borrar $path (se reintentará en próxima corrida)"
+        fi
+      else
+        rm -f "$f"
+        removed+=("$cap")
+      fi
+    else
+      local who; who="$(reg_list_consumers "$cap" | tr '\n' ',' | sed 's/,$//')"
+      kept+=("$cap(usado por: $who)")
+    fi
+  done
+
+  echo
+  info "Resumen release '$service':"
+  echo "  eliminadas: ${removed[*]:-ninguna}"
+  echo "  conservadas: ${kept[*]:-ninguna}"
+  echo "  fallos GC: ${gc_failed[*]:-ninguno}"
+  [ "${#gc_failed[@]}" -eq 0 ]
+}
+
+list_state() {
+  info "Estado de dependencias (ODIN_HOME=$ODIN_HOME)"
+  local f cap ver path count who
+  local any=0
+  for f in "$STATE_DIR"/*.state; do
+    [ -f "$f" ] || continue
+    any=1
+    cap="$(basename "$f" .state)"
+    ver="$(reg_get_field "$cap" version)"
+    path="$(reg_get_field "$cap" path)"
+    count="$(reg_consumer_count "$cap")"
+    who="$(reg_list_consumers "$cap" | tr '\n' ',' | sed 's/,$//')"
+    printf '  - %-16s version=%-10s consumers=%s path=%s\n' "$cap" "${ver:-?}" "${who:-none}" "${path:-?}"
+  done
+  [ "$any" -eq 1 ] || echo "  (sin registros)"
+}
+
+usage() {
+  cat <<EOF
+Odin - shared devtool bootstrap/runtime manager
+
+Uso:
+  install.sh --service <name> --need python,node,npm,...
+  install.sh --service <name> --release
+  install.sh --list
+
+Opciones:
+  --service <name>     Nombre del consumidor (ej: horus-devtool, ares-devtool)
+  --need <caps>        Capacidades separadas por coma (o repetir flag)
+  --release            Desregistra el servicio y hace GC de deps sin consumidores
+  --list               Muestra estado/consumidores
+  -h, --help           Ayuda
+
+Capacidades: $KNOWN_CAPS
+EOF
+}
+
+# --- Args / main ----------------------------------------------------------
+SERVICE=""
+RELEASE=0
+LIST=0
+declare -a NEEDS=()
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --service) SERVICE="${2:-}"; shift 2 ;;
+    --service=*) SERVICE="${1#*=}"; shift ;;
+    --need) IFS=',' read -r -a _parts <<< "${2:-}"; NEEDS+=("${_parts[@]}"); shift 2 ;;
+    --need=*) IFS=',' read -r -a _parts <<< "${1#*=}"; NEEDS+=("${_parts[@]}"); shift ;;
+    --release) RELEASE=1; shift ;;
+    --list) LIST=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) error "Argumento desconocido: $1"; usage; exit 2 ;;
+  esac
+done
+
+main() {
+  printf '\n%s=== Odin bootstrap (%s/%s) ===%s\n\n' "$C_CYAN" "$PLATFORM" "$ARCH_NORM" "$C_RESET"
+  info "ODIN_HOME: $ODIN_HOME"
+  info "Tools: $TOOLS_DIR"
+  echo
+
+  if [ "$LIST" -eq 1 ]; then
+    list_state
+    exit 0
+  fi
+
+  [ -n "$SERVICE" ] || { error "--service es obligatorio"; usage; exit 2; }
+
+  if [ "$RELEASE" -eq 1 ]; then
+    release_service "$SERVICE"
+    exit $?
+  fi
+
+  [ "${#NEEDS[@]}" -gt 0 ] || { error "--need es obligatorio (o usá --release)"; usage; exit 2; }
+
+  # normalize + validate
+  local -a caps=()
+  local n c
+  for n in "${NEEDS[@]}"; do
+    n="$(echo "$n" | tr -d '[:space:]')"
+    [ -n "$n" ] || continue
+    c="$(cap_norm "$n")"
+    if ! is_known_cap "$c"; then
+      error "Capacidad desconocida: '$n' (conocidas: $KNOWN_CAPS)"
+      exit 2
+    fi
+    caps+=("$c")
+  done
+
+  info "Servicio: $SERVICE"
+  info "Capacidades solicitadas: ${caps[*]}"
+  echo
+
+  local -a ok=() failed=()
+  for c in "${caps[@]}"; do
+    echo
+    if ensure_one "$c" "$SERVICE"; then
+      ok+=("$c")
+    else
+      failed+=("$c")
+    fi
+  done
+
+  echo
+  info "=== Resumen ==="
+  echo "  servicio:  $SERVICE"
+  echo "  ok:        ${ok[*]:-ninguno}"
+  echo "  fallidos:  ${failed[*]:-ninguno}"
+  echo
+  if [ "${#failed[@]}" -gt 0 ]; then
+    error "Completado con fallos (${#failed[@]}). Revisá los mensajes arriba."
+    exit 1
+  fi
+  success "Todo OK. El entorno está listo para '$SERVICE'."
+}
+
+main "$@"

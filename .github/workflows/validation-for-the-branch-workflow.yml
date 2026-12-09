@@ -1,0 +1,35 @@
+name: Validation for the branch workflow
+
+on:
+  pull_request:
+    branches:
+      - master
+      - development
+      - 'release/**'
+
+jobs:
+  branch-workflow-validation:
+    name: Validation for the branch workflow
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validation for the branch workflow
+        env:
+          RAMA_ORIGEN: ${{ github.head_ref }}
+          RAMA_DESTINO: ${{ github.base_ref }}
+        run: |
+          PATRON_RELEASE='^release/[A-Z]{2,8}-20[0-9]{2}(0[1-9]|1[0-2])$'
+          PATRON_FEATURE='^feature/.+$'
+
+          if [[ "$RAMA_DESTINO" == "master" || "$RAMA_DESTINO" == "development" ]]; then
+            if [[ ! "$RAMA_ORIGEN" =~ $PATRON_RELEASE ]]; then
+              echo "Solo ramas release/SIGLAS-AAAAMM pueden ir a $RAMA_DESTINO (origen: $RAMA_ORIGEN)"
+              exit 1
+            fi
+          elif [[ "$RAMA_DESTINO" == release/* ]]; then
+            if [[ ! "$RAMA_ORIGEN" =~ $PATRON_FEATURE ]]; then
+              echo "Solo ramas feature/* pueden ir a $RAMA_DESTINO (origen: $RAMA_ORIGEN)"
+              exit 1
+            fi
+          fi
+
+          echo "Flujo válido: $RAMA_ORIGEN -> $RAMA_DESTINO"
