@@ -396,9 +396,11 @@ maven_ver() {
   "$1" -v 2>/dev/null | head -n 1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true
 }
 
-# Deja el Maven gestionado en el PATH (sesión + ~/.bashrc) y exporta MAVEN_HOME.
+# Deja un Maven en el PATH (sesión + ~/.bashrc) y exporta MAVEN_HOME.
+# Sin argumento usa el gestionado por Odin; con argumento, ese home (sistema).
 maven_activate() {
-  local dest; dest="$(cap_path_maven)"
+  local dest="${1:-}"
+  [ -n "$dest" ] || dest="$(cap_path_maven)"
   prepend_path "$dest/bin"
   persist_path "$(win_to_posix "$dest/bin")" "Maven"
   export MAVEN_HOME="$(win_to_posix "$dest")"
@@ -425,25 +427,35 @@ ensure_maven() {
   elif [ -f "$bin_dir/mvn.cmd" ]; then managed_mvn="$bin_dir/mvn.cmd"; fi
   if [ -n "$managed_mvn" ]; then
     local ver; ver="$(maven_ver "$managed_mvn")"
-    case "$ver" in
-      "$MAVEN_VERSION"*)
-        success "Maven $ver ya instalado por Odin ($dest)"
-        maven_activate
-        return 0
-        ;;
-    esac
+    # Igualdad exacta: un prefijo aceptaría otra versión (3.9.1 vs 3.9.16).
+    if [ "$ver" = "$MAVEN_VERSION" ]; then
+      success "Maven $ver ya instalado por Odin ($dest)"
+      maven_activate
+      return 0
+    fi
     info "Maven $ver difiere de $MAVEN_VERSION; se reinstala."
   fi
 
   # Maven de sistema: se acepta solo si es exactamente la versión objetivo.
   if command -v mvn >/dev/null 2>&1; then
-    local ver; ver="$(maven_ver "$(command -v mvn)")"
-    case "$ver" in
-      "$MAVEN_VERSION"*)
-        success "Maven $ver encontrado: $(command -v mvn)"
-        return 0
-        ;;
-    esac
+    local mvn_path ver
+    mvn_path="$(command -v mvn)"
+    ver="$(maven_ver "$mvn_path")"
+    if [ "$ver" = "$MAVEN_VERSION" ]; then
+      success "Maven $ver encontrado: $mvn_path"
+      # Dejar MAVEN_HOME exportado/persistido también en este camino: derivar
+      # el home desde el binario (resolviendo symlinks) y confirmar que es un
+      # home de Maven (tiene conf/ o boot/) antes de persistirlo.
+      local resolved sys_home
+      resolved="$(readlink -f "$mvn_path" 2>/dev/null || echo "$mvn_path")"
+      sys_home="$(dirname "$(dirname "$resolved")")"
+      if [ -d "$sys_home/conf" ] || [ -d "$sys_home/boot" ]; then
+        maven_activate "$sys_home"
+      else
+        warn "No se pudo derivar MAVEN_HOME desde $mvn_path; revisá tu instalación de Maven de sistema."
+      fi
+      return 0
+    fi
     info "Maven del sistema (${ver:-sin versión legible}) difiere de $MAVEN_VERSION; se instala el gestionado."
   fi
 
