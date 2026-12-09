@@ -106,7 +106,7 @@ reg_list_consumers() {
 
 reg_write() {
   local cap="$1" version="$2" path="$3"; shift 3
-  local f tmp; f="$(reg_file "$cap")"; tmp="${f}.tmp.$$"
+  local c f tmp; f="$(reg_file "$cap")"; tmp="${f}.tmp.$$"
   {
     printf 'name=%s\n' "$cap"
     printf 'version=%s\n' "$version"
@@ -122,7 +122,7 @@ reg_add_consumer() {
   if [ -f "$(reg_file "$cap")" ]; then
     while IFS= read -r line; do [ -n "$line" ] && consumers+=("$line"); done < <(reg_list_consumers "$cap")
   fi
-  local exists=0
+  local c exists=0
   for c in "${consumers[@]+"${consumers[@]}"}"; do [ "$c" = "$svc" ] && exists=1; done
   [ "$exists" -eq 0 ] && consumers+=("$svc")
   reg_write "$cap" "$version" "$path" ${consumers[@]+"${consumers[@]}"}
@@ -135,6 +135,7 @@ reg_remove_consumer() {
   version="$(reg_get_field "$cap" version)"
   path="$(reg_get_field "$cap" path)"
   local -a keep=()
+  local c
   while IFS= read -r c; do
     [ -n "$c" ] && [ "$c" != "$svc" ] && keep+=("$c")
   done < <(reg_list_consumers "$cap")
@@ -188,6 +189,9 @@ ensure_python() {
       download "https://bootstrap.pypa.io/get-pip.py" "$getpip"
       "$dest/python.exe" "$getpip" --no-warn-script-location >/dev/null
       rm -f "$getpip"
+      # El get-pip actual solo instala pip; los builds (setuptools.build_meta)
+      # necesitan setuptools+wheel ya presentes en el interprete.
+      "$dest/python.exe" -m pip install --no-warn-script-location setuptools wheel >/dev/null
       prepend_path "$dest"
       prepend_path "$dest/Scripts"
       persist_path "$(win_to_posix "$dest")" "Odin Python"
@@ -319,6 +323,17 @@ cap_path_java()    { echo "$TOOLS_DIR/java"; }
 
 ensure_java() {
   local required_major="$JAVA_VERSION" dest; dest="$(cap_path_java)"
+  # Ya instalado por Odin aunque esta shell no tenga cargado el PATH todavía.
+  if [ -x "$dest/bin/java" ]; then
+    local ver; ver="$("$dest/bin/java" -version 2>&1 | head -n 1 || true)"
+    case "$ver" in
+      *\"${required_major}.*|*\"${required_major}\"*)
+        success "Java ${ver} ya instalado por Odin ($dest)"
+        prepend_path "$dest/bin"
+        return 0
+        ;;
+    esac
+  fi
   if command -v java >/dev/null 2>&1; then
     local ver; ver="$(java -version 2>&1 | head -n 1 || true)"
     success "Java encontrado: ${ver}"
@@ -381,11 +396,16 @@ ensure_awscli() {
     success "AWS CLI encontrado: $(aws --version 2>&1 | head -n 1)"
     return 0
   fi
+  # Preferir el Python de Odin; en Windows `python3` suele ser el stub de
+  # Microsoft Store ("Python was not found"), que esta en el PATH pero no corre.
   local py=""
-  if command -v python3 >/dev/null 2>&1; then py="python3"
-  elif command -v python >/dev/null 2>&1; then py="python"
-  elif [ -x "$TOOLS_DIR/python/python.exe" ]; then py="$TOOLS_DIR/python/python.exe"
-  else error "Python no disponible para instalar awscli"; return 1; fi
+  local cand
+  for cand in "$TOOLS_DIR/python/python.exe" "$TOOLS_DIR/python/bin/python3" python3 python; do
+    if [ -x "$cand" ] || command -v "$cand" >/dev/null 2>&1; then
+      if "$cand" -V >/dev/null 2>&1; then py="$cand"; break; fi
+    fi
+  done
+  [ -n "$py" ] || { error "Python no disponible para instalar awscli"; return 1; }
   info "Instalando AWS CLI (pip, usuario) ..."
   "$py" -m pip install --upgrade "awscli>=1.45.0" || { error "No se pudo instalar awscli"; return 1; }
   hash -r 2>/dev/null || true
