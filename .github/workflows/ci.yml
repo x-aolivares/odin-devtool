@@ -20,3 +20,5 @@ jobs:
         run: |
           bash install.sh --help
           bash install.sh --list
+          bash install.sh --version
+          bash install.sh --services

@@ -1,10 +1,22 @@
 #!/usr/bin/env bash
 # Odin - shared devtool bootstrap/runtime manager (source of truth)
 # Usage:
+#   bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh)
+#     └─ sin argumentos: instala el comando `odin` y lo deja listo en la terminal
 #   install.sh --service <name> --need python,node,...
+#   install.sh --service <name> --need python:3.14.10,java:26
 #   install.sh --service <name> --release
 #   install.sh --list
+#   install.sh --services
+#   install.sh --version
+#
+# Variables opcionales:
+#   ODIN_NO_RELOAD=1   no abrir una shell interactiva nueva tras instalar el
+#                      comando `odin` (modo standalone)
 set -uo pipefail
+
+ODIN_VERSION="0.1.0"
+ODIN_INSTALL_URL="${ODIN_INSTALL_URL:-https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh}"
 
 ODIN_HOME_DEFAULT="$HOME/.odin"
 ODIN_HOME="${ODIN_HOME:-$ODIN_HOME_DEFAULT}"
@@ -38,18 +50,132 @@ case "$(uname -m 2>/dev/null || echo x86_64)" in
   *)                  ARCH_NORM="x64" ;;
 esac
 
-mkdir -p "$TOOLS_DIR" "$STATE_DIR" "$LOG_DIR"
+mkdir -p "$TOOLS_DIR" "$STATE_DIR" "$LOG_DIR" "$ODIN_HOME/bin"
 
 # --- Toolchain (source of truth) -----------------------------------------
-PYTHON_VERSION="${ODIN_PYTHON_VERSION:-${PYTHON_VERSION:-3.14.3}}"
-NODE_VERSION="${ODIN_NODE_VERSION:-${NODE_VERSION:-24.15.0}}"
-NPM_VERSION="${ODIN_NPM_VERSION:-${NPM_VERSION:-11.12.1}}"
-ANGULAR_CLI_VERSION="${ODIN_ANGULAR_CLI_VERSION:-${ANGULAR_CLI_VERSION:-22.1.6}}"
-JAVA_VERSION="${ODIN_JAVA_VERSION:-${JAVA_VERSION:-25}}"
-MAVEN_VERSION="${ODIN_MAVEN_VERSION:-${MAVEN_VERSION:-3.9.16}}"
-KAFKA_VERSION="${ODIN_KAFKA_VERSION:-${KAFKA_VERSION:-4.3.1}}"
-SCALA_VERSION="${ODIN_SCALA_VERSION:-${SCALA_VERSION:-2.13}}"
-KAFDROP_VERSION="${ODIN_KAFDROP_VERSION:-${KAFDROP_VERSION:-4.2.0}}"
+# Precedencia de versión objetivo (de mayor a menor):
+#   1. `capacidad:versión` en --need (solo esa corrida)
+#   2. variable de entorno ODIN_<CAP>_VERSION
+#   3. ~/.odin/toolchain.local.env  (pin local, sobrevive entre corridas)
+#   4. toolchain.env del repo (hardcodeado abajo como fallback)
+# El toolchain.env de master nunca se modifica desde la CLI.
+TOOLCHAIN_LOCAL_FILE="$ODIN_HOME/toolchain.local.env"
+
+read_local_toolchain() {
+  # $1 = KEY ; imprime el último valor no comentado, o nada.
+  local key="$1" file="$TOOLCHAIN_LOCAL_FILE" line
+  [ -f "$file" ] || return 0
+  line="$(grep -E "^[[:space:]]*${key}=" "$file" 2>/dev/null | tail -n 1 || true)"
+  [ -n "$line" ] || return 0
+  printf '%s' "${line#*=}" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
+}
+
+local_pin() {
+  case "$1" in
+    python) read_local_toolchain PYTHON_VERSION ;;
+    node) read_local_toolchain NODE_VERSION ;;
+    npm) read_local_toolchain NPM_VERSION ;;
+    angular) read_local_toolchain ANGULAR_CLI_VERSION ;;
+    java) read_local_toolchain JAVA_VERSION ;;
+    maven) read_local_toolchain MAVEN_VERSION ;;
+    kafka) read_local_toolchain KAFKA_VERSION ;;
+    *) return 0 ;;
+  esac
+}
+
+cap_env_key() {
+  case "$1" in
+    python) echo "PYTHON_VERSION" ;;
+    node) echo "NODE_VERSION" ;;
+    npm) echo "NPM_VERSION" ;;
+    angular) echo "ANGULAR_CLI_VERSION" ;;
+    java) echo "JAVA_VERSION" ;;
+    maven) echo "MAVEN_VERSION" ;;
+    kafka) echo "KAFKA_VERSION" ;;
+    *) echo "" ;;
+  esac
+}
+
+set_local_pin() {
+  # $1 = capacidad, $2 = versión. Persiste en toolchain.local.env.
+  local key val tmp
+  key="$(cap_env_key "$1")"; val="$2"
+  [ -n "$key" ] && [ -n "$val" ] || return 0
+  tmp="${TOOLCHAIN_LOCAL_FILE}.tmp.$$"
+  if [ -f "$TOOLCHAIN_LOCAL_FILE" ]; then
+    grep -vE "^[[:space:]]*${key}=" "$TOOLCHAIN_LOCAL_FILE" > "$tmp" || true
+  else
+    printf '# Odin toolchain local (pin por usuario; NO commitear)\n' > "$tmp"
+  fi
+  printf '%s=%s\n' "$key" "$val" >> "$tmp"
+  mv -f "$tmp" "$TOOLCHAIN_LOCAL_FILE"
+}
+
+# Versiones del toolchain del repo (fallback / defaults históricos).
+PYTHON_VERSION="${PYTHON_VERSION:-3.14.3}"
+NODE_VERSION="${NODE_VERSION:-24.15.0}"
+NPM_VERSION="${NPM_VERSION:-11.12.1}"
+ANGULAR_CLI_VERSION="${ANGULAR_CLI_VERSION:-22.1.6}"
+JAVA_VERSION="${JAVA_VERSION:-25}"
+MAVEN_VERSION="${MAVEN_VERSION:-3.9.16}"
+KAFKA_VERSION="${KAFKA_VERSION:-4.3.1}"
+SCALA_VERSION="${SCALA_VERSION:-2.13}"
+KAFDROP_VERSION="${KAFDROP_VERSION:-4.2.0}"
+
+# Pin local (~/.odin/toolchain.local.env) pisa al del repo.
+if [ -f "$TOOLCHAIN_LOCAL_FILE" ]; then
+  _v="$(read_local_toolchain PYTHON_VERSION)"; [ -n "$_v" ] && PYTHON_VERSION="$_v"
+  _v="$(read_local_toolchain NODE_VERSION)"; [ -n "$_v" ] && NODE_VERSION="$_v"
+  _v="$(read_local_toolchain NPM_VERSION)"; [ -n "$_v" ] && NPM_VERSION="$_v"
+  _v="$(read_local_toolchain ANGULAR_CLI_VERSION)"; [ -n "$_v" ] && ANGULAR_CLI_VERSION="$_v"
+  _v="$(read_local_toolchain JAVA_VERSION)"; [ -n "$_v" ] && JAVA_VERSION="$_v"
+  _v="$(read_local_toolchain MAVEN_VERSION)"; [ -n "$_v" ] && MAVEN_VERSION="$_v"
+  _v="$(read_local_toolchain KAFKA_VERSION)"; [ -n "$_v" ] && KAFKA_VERSION="$_v"
+  _v="$(read_local_toolchain SCALA_VERSION)"; [ -n "$_v" ] && SCALA_VERSION="$_v"
+  _v="$(read_local_toolchain KAFDROP_VERSION)"; [ -n "$_v" ] && KAFDROP_VERSION="$_v"
+  unset _v
+fi
+
+# Variables ODIN_<CAP>_VERSION pisan al pin local y al del repo.
+PYTHON_VERSION="${ODIN_PYTHON_VERSION:-$PYTHON_VERSION}"
+NODE_VERSION="${ODIN_NODE_VERSION:-$NODE_VERSION}"
+NPM_VERSION="${ODIN_NPM_VERSION:-$NPM_VERSION}"
+ANGULAR_CLI_VERSION="${ODIN_ANGULAR_CLI_VERSION:-$ANGULAR_CLI_VERSION}"
+JAVA_VERSION="${ODIN_JAVA_VERSION:-$JAVA_VERSION}"
+MAVEN_VERSION="${ODIN_MAVEN_VERSION:-$MAVEN_VERSION}"
+KAFKA_VERSION="${ODIN_KAFKA_VERSION:-$KAFKA_VERSION}"
+SCALA_VERSION="${ODIN_SCALA_VERSION:-$SCALA_VERSION}"
+KAFDROP_VERSION="${ODIN_KAFDROP_VERSION:-$KAFDROP_VERSION}"
+
+# Versiones pedidas explícitamente en esta corrida (`cap:versión`), por
+# capacidad. Sin arrays asociativos (compat. con bash 3.2 de macOS).
+CAP_EXPLICIT=""
+
+cap_was_explicit() {
+  printf '%s\n' "$CAP_EXPLICIT" | grep -q "^$1:" 2>/dev/null
+}
+
+cap_explicit_version() {
+  printf '%s\n' "$CAP_EXPLICIT" | grep "^$1:" | tail -n 1 | cut -d: -f2- || true
+}
+
+set_cap_version() {
+  # $1 = capacidad normalizada, $2 = versión pedida explícitamente
+  case "$1" in
+    python) PYTHON_VERSION="$2" ;;
+    node) NODE_VERSION="$2" ;;
+    npm) NPM_VERSION="$2" ;;
+    angular) ANGULAR_CLI_VERSION="$2" ;;
+    java) JAVA_VERSION="$2" ;;
+    maven) MAVEN_VERSION="$2" ;;
+    kafka) KAFKA_VERSION="$2" ;;
+    *) return 1 ;;
+  esac
+  # Reemplazar si ya estaba marcada (último pin gana en esta corrida).
+  CAP_EXPLICIT="$(printf '%s\n' "$CAP_EXPLICIT" | grep -v "^$1:" || true)"
+  CAP_EXPLICIT="${CAP_EXPLICIT}${1}:${2}
+"
+}
 
 win_to_posix() {
   local p="$1"
@@ -85,7 +211,7 @@ persist_path() {
 
 download() {
   local url="$1" out="$2"
-  if command -v curl >/dev/null 2>&1; then curl -fL --retry 3 --retry-delay 1 -o "$out" "$url"
+  if command -v curl >/dev/null 2>&1; then curl -fsSL --ssl-no-revoke --retry 3 --retry-delay 1 -o "$out" "$url"
   elif command -v wget >/dev/null 2>&1; then wget -O "$out" "$url"
   else die "No hay curl ni wget para descargar: $url"; fi
 }
@@ -100,9 +226,26 @@ reg_get_field() {
 }
 
 reg_list_consumers() {
+  # Solo nombres (compat con .state viejos: `consumer=<svc>`).
   local cap="$1" f; f="$(reg_file "$cap")"
   [ -f "$f" ] || return 0
-  grep -E '^consumer=' "$f" 2>/dev/null | cut -d= -f2- || true
+  grep -E '^consumer=' "$f" 2>/dev/null | cut -d= -f2- | sed 's/@[^@]*$//' || true
+}
+
+reg_list_consumer_versions() {
+  # Líneas `svc@version` de los consumidores que tienen versión registrada.
+  local cap="$1" f; f="$(reg_file "$cap")"
+  [ -f "$f" ] || return 0
+  grep -E '^consumer=.*@' "$f" 2>/dev/null | cut -d= -f2- || true
+}
+
+reg_consumer_version() {
+  # $1=cap $2=svc -> versión con la que quedó registrado (o vacío).
+  local cap="$1" svc="$2" f line
+  f="$(reg_file "$cap")"
+  [ -f "$f" ] || return 0
+  line="$(grep -E "^consumer=${svc}@" "$f" 2>/dev/null | tail -n 1 || true)"
+  [ -n "$line" ] && printf '%s' "${line##*@}" || true
 }
 
 reg_write() {
@@ -123,10 +266,30 @@ reg_add_consumer() {
   if [ -f "$(reg_file "$cap")" ]; then
     while IFS= read -r line; do [ -n "$line" ] && consumers+=("$line"); done < <(reg_list_consumers "$cap")
   fi
+  # Aviso (no bloquea): otros consumidores registrados con otra versión.
+  local other other_ver
+  while IFS= read -r other; do
+    [ -n "$other" ] || continue
+    [ "$other" = "$svc" ] && continue
+    other_ver="$(reg_consumer_version "$cap" "$other")"
+    if [ -n "$other_ver" ] && [ "$other_ver" != "$version" ]; then
+      warn "[$cap] ojo: '$other' quedó registrado con versión $other_ver y ahora se instala $version para '$svc'. Hay UNA sola instalación compartida en disco/PATH: la última corrida gana."
+    fi
+  done < <(reg_list_consumers "$cap")
   local c exists=0
   for c in "${consumers[@]+"${consumers[@]}"}"; do [ "$c" = "$svc" ] && exists=1; done
   [ "$exists" -eq 0 ] && consumers+=("$svc")
-  reg_write "$cap" "$version" "$path" ${consumers[@]+"${consumers[@]}"}
+  # Escribir con versión por consumidor (svc@version); conservar la de los demás.
+  local -a entries=()
+  for c in "${consumers[@]+"${consumers[@]}"}"; do
+    if [ "$c" = "$svc" ]; then
+      entries+=("${c}@${version}")
+    else
+      local cv; cv="$(reg_consumer_version "$cap" "$c")"
+      if [ -n "$cv" ]; then entries+=("${c}@${cv}"); else entries+=("$c"); fi
+    fi
+  done
+  reg_write "$cap" "$version" "$path" ${entries[@]+"${entries[@]}"}
 }
 
 reg_remove_consumer() {
@@ -136,9 +299,13 @@ reg_remove_consumer() {
   version="$(reg_get_field "$cap" version)"
   path="$(reg_get_field "$cap" path)"
   local -a keep=()
-  local c
+  local c name cv
   while IFS= read -r c; do
-    [ -n "$c" ] && [ "$c" != "$svc" ] && keep+=("$c")
+    [ -n "$c" ] || continue
+    name="${c%%@*}"
+    [ "$name" = "$svc" ] && continue
+    cv="$(reg_consumer_version "$cap" "$name")"
+    if [ -n "$cv" ]; then keep+=("${name}@${cv}"); else keep+=("$name"); fi
   done < <(reg_list_consumers "$cap")
   reg_write "$cap" "$version" "$path" ${keep[@]+"${keep[@]}"}
 }
@@ -337,8 +504,17 @@ ensure_java() {
   fi
   if command -v java >/dev/null 2>&1; then
     local ver; ver="$(java -version 2>&1 | head -n 1 || true)"
-    success "Java encontrado: ${ver}"
-    return 0
+    case "$ver" in
+      *\"${required_major}.*|*\"${required_major}\"*)
+        success "Java encontrado: ${ver}"
+        return 0
+        ;;
+    esac
+    if cap_was_explicit java; then
+      warn "El java del PATH (${ver}) no cumple el major pedido (${required_major}); se instala el gestionado por Odin."
+    else
+      warn "El java del PATH (${ver}) difiere del major objetivo (${required_major}); se instala el gestionado por Odin."
+    fi
   fi
   local api_os api_arch archive ext
   case "$PLATFORM" in
@@ -760,42 +936,161 @@ list_state() {
 
 usage() {
   cat <<EOF
-Odin - shared devtool bootstrap/runtime manager
+Odin - shared devtool bootstrap/runtime manager (v$ODIN_VERSION)
 
 Uso:
+  bash <(curl -fsSL --ssl-no-revoke <url>/install.sh)
+    └─ sin argumentos: instala el comando 'odin' y lo deja listo en la terminal
+       (no instala Python/Java/etc.: eso es --need, vía Horus/Ares o a mano)
   install.sh --service <name> --need python,node,npm,...
+  install.sh --service <name> --need python:3.14.10,java:26
   install.sh --service <name> --release
   install.sh --list
+  install.sh --services
+  install.sh --version
 
 Opciones:
-  --service <name>     Nombre del consumidor (ej: horus-devtool, ares-devtool)
-  --need <caps>        Capacidades separadas por coma (o repetir flag)
+  --service <name>     Nombre del consumidor (ej: horus-devtool, ares-devtool).
+                       Con 'odin install', si omitís --service se usa 'cli'.
+  --need <caps>        Capacidades separadas por coma (o repetir flag).
+                       Forma 'cap:versión' (ej: python:3.14.10, java:26):
+                       instala esa versión y la deja pineada en
+                       ~/.odin/toolchain.local.env (sin tocar el repo).
   --release            Desregistra el servicio y hace GC de deps sin consumidores
-  --list               Muestra estado/consumidores
+  --list               Muestra estado/consumidores (solo lo instalado)
+  --services           Lista las capacidades conocidas: versión objetivo
+                       resuelta, destino, instalada/consumidores
+  --version            Imprime la versión de Odín
+  install              Subcomando alias del modo --need (para 'odin install …')
   -h, --help           Ayuda
 
+Entorno:
+  ODIN_NO_RELOAD=1     En modo standalone, no abrir una shell nueva al final
+
 Capacidades: $KNOWN_CAPS
+
+Precedencia de versión: cap:versión > ODIN_<CAP>_VERSION > pin local
+(~/.odin/toolchain.local.env) > toolchain.env del repo (master).
 EOF
+}
+
+print_version() {
+  printf 'odin %s\n' "$ODIN_VERSION"
+}
+
+ensure_odin_wrapper() {
+  # Genera ~/.odin/bin/odin (wrapper mínimo que ejecuta master) y lo deja
+  # en el PATH persistido. Idempotente.
+  local bin_dir="$ODIN_HOME/bin" wrapper="$ODIN_HOME/bin/odin"
+  mkdir -p "$bin_dir"
+  {
+    printf '%s\n' '#!/usr/bin/env bash'
+    printf '%s\n' '# Generado por Odin: ejecuta siempre el install.sh de master.'
+    printf 'ODIN_INSTALL_URL="${ODIN_INSTALL_URL:-%s}"\n' "$ODIN_INSTALL_URL"
+    printf '%s\n' 'exec bash <(curl -fsSL --ssl-no-revoke "$ODIN_INSTALL_URL") "$@"'
+  } > "$wrapper"
+  chmod +x "$wrapper" 2>/dev/null || true
+  prepend_path "$(win_to_posix "$bin_dir")"
+  persist_path "$(win_to_posix "$bin_dir")" "bin"
+}
+
+list_services() {
+  info "Servicios de Odín (ODIN_HOME=$ODIN_HOME, v$ODIN_VERSION)"
+  local cap ver path state who installed
+  for cap in $KNOWN_CAPS; do
+    ver="$(cap_version "$cap")"
+    path="$(cap_path "$cap")"
+    if [ -f "$(reg_file "$cap")" ]; then
+      state="$(reg_get_field "$cap" version)"
+      who="$(reg_list_consumers "$cap" | tr '\n' ',' | sed 's/,$//')"
+      installed="instalado (registrado: ${state:-?}; consumidores: ${who:-ninguno})"
+    else
+      installed="no instalado"
+    fi
+    printf '  - %-16s version=%-12s path=%-55s %s\n' "$cap" "${ver}" "$path" "$installed"
+  done
+  # Origen de la versión resuelta (para que se entienda el pin local).
+  if [ -f "$TOOLCHAIN_LOCAL_FILE" ]; then
+    info "Pin local activo: $TOOLCHAIN_LOCAL_FILE"
+  fi
 }
 
 # --- Args / main ----------------------------------------------------------
 SERVICE=""
 RELEASE=0
 LIST=0
+SHOW_SERVICES=0
+SHOW_VERSION=0
 declare -a NEEDS=()
+declare -a NEED_VERSIONS=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    install) shift ;;
     --service) SERVICE="${2:-}"; shift 2 ;;
     --service=*) SERVICE="${1#*=}"; shift ;;
-    --need) IFS=',' read -r -a _parts <<< "${2:-}"; NEEDS+=("${_parts[@]}"); shift 2 ;;
-    --need=*) IFS=',' read -r -a _parts <<< "${1#*=}"; NEEDS+=("${_parts[@]}"); shift ;;
+    --need)
+      IFS=',' read -r -a _parts <<< "${2:-}"
+      for _p in "${_parts[@]}"; do
+        NEEDS+=("$_p")
+        NEED_VERSIONS+=("")
+      done
+      shift 2 ;;
+    --need=*)
+      IFS=',' read -r -a _parts <<< "${1#*=}"
+      for _p in "${_parts[@]}"; do
+        NEEDS+=("$_p")
+        NEED_VERSIONS+=("")
+      done
+      shift ;;
     --release) RELEASE=1; shift ;;
     --list) LIST=1; shift ;;
+    --services) SHOW_SERVICES=1; shift ;;
+    --version) SHOW_VERSION=1; shift ;;
     -h|--help) usage; exit 0 ;;
-    *) error "Argumento desconocido: $1"; usage; exit 2 ;;
+    *)
+      # Token suelto con forma capacidad[:versión] (p. ej. tras `odin install`):
+      # se interpreta como --need. Ej: odin install python:3.14.10
+      case "$1" in
+        *:*|python|node|npm|angular|java|maven|awscli|aws|aws-cli|session-manager|ssm|kafka|mvn|nodejs|ng)
+          NEEDS+=("$1"); NEED_VERSIONS+=(""); shift ;;
+        *) error "Argumento desconocido: $1"; usage; exit 2 ;;
+      esac
+      ;;
   esac
 done
+
+maybe_reload_shell() {
+  # Dejar el PATH recién persistido activo en ESTA terminal sin pedirle al
+  # usuario un `source ~/.bashrc` a mano. Solo en corrida interactiva
+  # standalone (stdin+stdout TTY); nunca vía `curl | bash` (stdin es pipe)
+  # ni cuando lo invoca Horus/Ares como proceso hijo (--need/--release).
+  if [ -t 0 ] && [ -t 1 ] && [ -z "${ODIN_NO_RELOAD:-}" ]; then
+    info "Abriendo una nueva shell con 'odin' listo..."
+    exec "${SHELL:-bash}" -i
+  fi
+  echo
+  echo "Siguientes pasos:"
+  echo "  source ~/.bashrc          # cargar el PATH de Odin en esta terminal"
+  echo "  odin --version            # verificar el comando"
+  echo "  odin --services           # ver qué puede instalar Odín"
+}
+
+install_standalone() {
+  # Modo sin argumentos: solo disponibiliza el comando `odin`. No instala
+  # ningún runtime (eso es --need, vía Horus/Ares o directamente).
+  info "Instalando el comando 'odin'..."
+  ensure_odin_wrapper
+  hash -r 2>/dev/null || true
+  if command -v odin >/dev/null 2>&1; then
+    success "odin listo: $(command -v odin)"
+  else
+    warn "El wrapper quedó en $ODIN_HOME/bin/odin; se activa con la shell nueva (abajo)."
+  fi
+  echo
+  success "Odin (comando) instalado. Los runtimes se instalan con: odin install --need <caps>"
+  maybe_reload_shell
+}
 
 main() {
   printf '\n%s=== Odin bootstrap (%s/%s) ===%s\n\n' "$C_CYAN" "$PLATFORM" "$ARCH_NORM" "$C_RESET"
@@ -803,11 +1098,37 @@ main() {
   info "Tools: $TOOLS_DIR"
   echo
 
+  # Sin argumentos (one-liner pelado): solo el comando `odin`.
+  # No confunde con Horus/Ares: ellos siempre pasan --service/--need/--release
+  # y nunca llegan acá.
+  if [ -z "$SERVICE" ] && [ "$RELEASE" -eq 0 ] && [ "$LIST" -eq 0 ] \
+    && [ "$SHOW_SERVICES" -eq 0 ] && [ "$SHOW_VERSION" -eq 0 ] \
+    && [ "${#NEEDS[@]}" -eq 0 ]; then
+    install_standalone
+    exit 0
+  fi
+
+  if [ "$SHOW_VERSION" -eq 1 ]; then
+    print_version
+    exit 0
+  fi
+
+  if [ "$SHOW_SERVICES" -eq 1 ]; then
+    list_services
+    exit 0
+  fi
+
   if [ "$LIST" -eq 1 ]; then
     list_state
     exit 0
   fi
 
+  # En modo CLI (`odin install …`) el consumidor default es 'cli'.
+  if [ -z "$SERVICE" ] && [ "${#NEEDS[@]}" -gt 0 ]; then
+    # Solo si la corrida parece interactiva/CLI: se distingue por tener
+    # NEEDS sin --service explícito. Horus/Ares siempre pasan --service.
+    SERVICE="cli"
+  fi
   [ -n "$SERVICE" ] || { error "--service es obligatorio"; usage; exit 2; }
 
   if [ "$RELEASE" -eq 1 ]; then
@@ -817,22 +1138,53 @@ main() {
 
   [ "${#NEEDS[@]}" -gt 0 ] || { error "--need es obligatorio (o usá --release)"; usage; exit 2; }
 
-  # normalize + validate
+  # normalize + validate (con soporte capacidad:versión)
   local -a caps=()
-  local n c
+  local -a pinned_caps=()
+  local n c req_ver
+  local i=0
   for n in "${NEEDS[@]}"; do
     n="$(echo "$n" | tr -d '[:space:]')"
+    req_ver="${NEED_VERSIONS[$i]:-}"
+    i=$((i + 1))
     [ -n "$n" ] || continue
+    # Forma cap:versión
+    case "$n" in
+      *:*)
+        req_ver="${n#*:}"
+        n="${n%%:*}"
+        ;;
+    esac
     c="$(cap_norm "$n")"
     if ! is_known_cap "$c"; then
       error "Capacidad desconocida: '$n' (conocidas: $KNOWN_CAPS)"
       exit 2
     fi
+    # Deduplicar: si la misma capacidad viene dos veces, gana la última
+    # mención con versión (o la única con versión).
+    local kept=() kc
+    for kc in ${caps[@]+"${caps[@]}"}; do
+      [ "$kc" != "$c" ] && kept+=("$kc")
+    done
+    caps=(${kept[@]+"${kept[@]}"})
     caps+=("$c")
+    if [ -n "$req_ver" ]; then
+      if ! set_cap_version "$c" "$req_ver"; then
+        warn "La capacidad '$c' no acepta versión por argumento (se ignora :$req_ver; usa el toolchain/env)."
+      else
+        pinned_caps+=("$c")
+      fi
+    fi
   done
+
+  # Dejar siempre el wrapper `odin` disponible (idempotente).
+  ensure_odin_wrapper
 
   info "Servicio: $SERVICE"
   info "Capacidades solicitadas: ${caps[*]}"
+  if [ "${#pinned_caps[@]}" -gt 0 ]; then
+    info "Versiones pineadas en esta corrida: ${pinned_caps[*]} (se guardan en $TOOLCHAIN_LOCAL_FILE)"
+  fi
   echo
 
   local -a ok=() failed=()
@@ -840,6 +1192,12 @@ main() {
     echo
     if ensure_one "$c" "$SERVICE"; then
       ok+=("$c")
+      # Persistir el pin local solo si instaló bien (nunca tocar toolchain del repo).
+      if cap_was_explicit "$c"; then
+        local _ev=""
+        _ev="$(cap_explicit_version "$c")"
+        [ -n "$_ev" ] && set_local_pin "$c" "$_ev"
+      fi
     else
       failed+=("$c")
     fi
