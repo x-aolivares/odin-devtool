@@ -1,0 +1,79 @@
+# --- Capability: python ---------------------------------------------------
+cap_version_python() { echo "$PYTHON_VERSION"; }
+cap_path_python()    { echo "$TOOLS_DIR/python"; }
+
+ensure_python() {
+  local dest; dest="$(cap_path_python)"
+  local pyexe
+  if [ "$PLATFORM" = "windows" ]; then pyexe="$dest/python.exe"; else pyexe="$dest/bin/python3"; fi
+  if [ -x "$pyexe" ]; then
+    local ver; ver="$($pyexe -V 2>&1 | awk '{print $2}' || true)"
+    if [[ "$ver" == "$PYTHON_VERSION"* ]]; then
+      success "Python $ver ya instalado ($pyexe)"
+      prepend_path "$(dirname "$pyexe")"
+      [ "$PLATFORM" != "windows" ] && prepend_path "$dest/bin"
+      return 0
+    fi
+    info "Python $ver difiere de $PYTHON_VERSION; se reinstala."
+  fi
+  info "Instalando Python $PYTHON_VERSION ..."
+  mkdir -p "$dest"
+  case "$PLATFORM" in
+    windows)
+      local arch_tag="amd64"; [ "$ARCH_NORM" = "arm64" ] && arch_tag="arm64"
+      local url="https://www.python.org/ftp/python/${PYTHON_VERSION}/python-${PYTHON_VERSION}-embed-${arch_tag}.zip"
+      local tmp="$TOOLS_DIR/python-embed.zip"
+      download "$url" "$tmp"
+      if command -v unzip >/dev/null 2>&1; then unzip -qo "$tmp" -d "$dest"
+      elif command -v powershell.exe >/dev/null 2>&1; then
+        powershell.exe -NoProfile -Command "Expand-Archive -Force -Path '$(cygpath -w "$tmp" 2>/dev/null || echo "$tmp")' -DestinationPath '$(cygpath -w "$dest" 2>/dev/null || echo "$dest")'"
+      else rm -f "$tmp"; error "Necesito unzip o PowerShell para extraer Python"; return 1; fi
+      rm -f "$tmp"
+      # enable site-packages in embedded python
+      local pth; pth="$(ls "$dest"/python*._pth 2>/dev/null | head -n1 || true)"
+      if [ -n "$pth" ]; then
+        grep -q '^import site' "$pth" || echo 'import site' >> "$pth"
+        grep -q '^Lib\site-packages' "$pth" || echo 'Lib\site-packages' >> "$pth"
+      fi
+      # ensure pip: el embed reciente (3.15+) ya no lo trae. Si no queda pip,
+      # la instalación NO es usable: se reporta FALLÓ (nada de éxito falso).
+      if ! "$dest/python.exe" -m pip --version >/dev/null 2>&1; then
+        local getpip="$TOOLS_DIR/get-pip.py"
+        download "https://bootstrap.pypa.io/get-pip.py" "$getpip" \
+          || { error "No se pudo descargar get-pip.py para instalar pip en Python $PYTHON_VERSION"; return 1; }
+        "$dest/python.exe" "$getpip" --no-warn-script-location >/dev/null 2>&1 || true
+        rm -f "$getpip"
+      fi
+      if ! "$dest/python.exe" -m pip --version >/dev/null 2>&1; then
+        error "Python $PYTHON_VERSION instalado SIN pip utilizable (revisá el embed de python.org o Rustup). No se registra como OK."
+        return 1
+      fi
+      # El get-pip actual solo instala pip; los builds (setuptools.build_meta)
+      # necesitan setuptools+wheel ya presentes en el interprete.
+      "$dest/python.exe" -m pip install --no-warn-script-location setuptools wheel >/dev/null 2>&1 \
+        || warn "No se pudieron instalar setuptools/wheel en Python $PYTHON_VERSION (algunos builds van a fallar)."
+      prepend_path "$dest"
+      prepend_path "$dest/Scripts"
+      persist_path "$(win_to_posix "$dest")" "Odin Python"
+      persist_path "$(win_to_posix "$dest/Scripts")" "Odin Python Scripts"
+      ;;
+    mac|linux)
+      # Use prebuilt if available via uv-like simple route: rely on system package manager is not allowed; fallback to python.org build is complex.
+      # Pragmatic: try python.org tarball build? too heavy. Instead use the official standalone builds (indygreg) pattern is non-trivial.
+      # Minimal pragmatic approach: if system python3 matches, symlink/wrap; else instruct.
+      if command -v python3 >/dev/null 2>&1; then
+        local sysver; sysver="$(python3 -V 2>&1 | awk '{print $2}' || true)"
+        if [[ "$sysver" == "$PYTHON_VERSION"* ]]; then
+          mkdir -p "$dest/bin"
+          ln -sf "$(command -v python3)" "$dest/bin/python3"
+          prepend_path "$dest/bin"
+          persist_path "$(win_to_posix "$dest/bin")" "Odin Python"
+          success "Python del sistema cumple ($sysver)"; return 0
+        fi
+      fi
+      error "Instalación automática de Python $PYTHON_VERSION en $PLATFORM no implementada en v1; instalalo y reintentá."; return 1
+      ;;
+  esac
+  hash -r 2>/dev/null || true
+  success "Python $PYTHON_VERSION instalado"
+}
