@@ -10,6 +10,10 @@ Uso:
   odin install python:3.15.3,awscli:1.48.15
   odin uninstall python
   odin uninstall --all
+  odin uninstall --dependencies python,java
+  odin uninstall --dependency python
+  odin uninstall --services horus-devtool,ares-devtool
+  odin uninstall --service horus-devtool
   odin uninstall odin [--purge]
   odin --dependencies
   odin --services
@@ -43,13 +47,17 @@ Opciones:
                          odin uninstall python
                          odin uninstall python,java
                          odin uninstall --all
+                         odin uninstall --dependencies python,java
+                         odin uninstall --dependency python
+                         odin uninstall --services horus-devtool,ares-devtool
+                         odin uninstall --services --all
+                         odin uninstall --service <nombre>
                          odin uninstall --service <nombre> python
-                         odin uninstall --service=<nombre> --all
-                       Libera al servicio indicado (default 'user'; el
-                       legado 'cli' se trata como 'user'); si no queda nadie,
-                       borra la instalación. Con otros consumidores vivos,
-                       conserva (salvo --force). 'odin uninstall odin [--purge]'
-                       desinstala el propio Odín.
+                       Por defecto libera a 'user'; --service elige otro
+                       (el legado 'cli' se trata como 'user'). Si no queda
+                       nadie, borra la instalación. Con otros consumidores
+                       vivos, conserva (salvo --force). 'odin uninstall odin
+                       [--purge]' desinstala el propio Odín.
   --force              (uninstall) Borra aun si otros consumidores la usan
   --purge              (uninstall odin) Borra también tools/ y state/
   --list               Muestra el estado de lo instalado (alias de --dependencies

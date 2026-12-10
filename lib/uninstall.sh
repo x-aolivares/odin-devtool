@@ -175,6 +175,56 @@ uninstall_deps_for_service() {
 # Compat: el nombre histórico era solo para 'user'.
 uninstall_deps_for_user() { uninstall_deps_for_service "${1:-}" "user"; }
 
+# Libera a VARIOS servicios de TODAS sus dependencias (modo --services).
+# $1 = lista por comas de servicios (vacío = todos los registrados).
+# Reutiliza uninstall_deps_for_service por cada servicio: desregistra,
+# conserva lo que otros usan (salvo --force) y hace GC si queda sola.
+# Retorna 1 si algún servicio quedó conservado en alguna dependencia.
+uninstall_services() {
+  local -a svcs=()
+  if [ -n "${1:-}" ]; then
+    local parts=() p s
+    local _old_ifs="$IFS"
+    IFS=','
+    read -r -a parts <<< "$1"
+    IFS="$_old_ifs"
+    for p in "${parts[@]}"; do
+      p="$(printf '%s' "$p" | tr -d '[:space:]')"
+      [ -n "$p" ] || continue
+      s="$(normalize_uninstall_service "$p")"
+      svcs+=("$s")
+    done
+  else
+    # Todos los registrados (incl. el legado 'cli', expuesto como 'user').
+    local f cap svc
+    local -a _all=()
+    for f in "$STATE_DIR"/*.state; do
+      [ -f "$f" ] || continue
+      cap="$(basename "$f" .state)"
+      is_known_cap "$cap" || continue
+      while IFS= read -r svc; do
+        [ -n "$svc" ] || continue
+        case " ${_all[*]} " in *" ${svc} "*) ;; *) _all+=("$svc") ;; esac
+      done < <(reg_list_consumers "$cap")
+    done
+    svcs=(${_all[@]+"${_all[@]}"})
+  fi
+  if [ "${#svcs[@]}" -eq 0 ]; then
+    info "Sin servicios registrados (nada que desinstalar)"
+    return 0
+  fi
+  local rc_all=0 s rc
+  for s in "${svcs[@]}"; do
+    echo
+    info "Liberando servicio '$s' de todas sus dependencias..."
+    uninstall_deps_for_service "" "$s"; rc=$?
+    [ "$rc" -ne 0 ] && rc_all=$rc
+  done
+  echo
+  info "Resumen uninstall servicios: ${svcs[*]}"
+  return $rc_all
+}
+
 # Quita de ~/.bashrc los bloques que Odín persistió (`# odin: <label>`
 # + el `if [ -d ... ]` siguiente de persist_path, y exports sueltos
 # tipo JAVA_HOME/MAVEN_HOME marcados igual).

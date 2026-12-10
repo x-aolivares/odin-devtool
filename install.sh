@@ -128,6 +128,8 @@ UNINSTALL_ALL=0
 UNINSTALL_PURGE=0
 UNINSTALL_TARGET=""
 UNINSTALL_FORCE=0
+UNINSTALL_MODE=""
+UNINSTALL_SERVICE="user"
 declare -a NEEDS=()
 declare -a NEED_VERSIONS=()
 
@@ -136,26 +138,55 @@ while [ $# -gt 0 ]; do
     uninstall|remove)
       DO_UNINSTALL=1
       shift
-      # Consume flags y el argumento de destino de esta misma línea.
-      # Acepta --service <nombre> / --service=<nombre> en cualquier posición:
-      # libera a ESE servicio (default 'user'; 'cli' es el legado de 'user').
+      # Consume flags y argumentos de destino de esta misma línea.
+      # Modos:
+      #   odin uninstall <deps>                          -> dependencias de 'user'
+      #   odin uninstall --dependencies <deps>|--all    -> idem, explícito
+      #     (singular: --dependency)
+      #   odin uninstall --services <svcs>|--all        -> libera esos servicios
+      #     de todas sus dependencias (singular: --service)
+      #   odin uninstall --service <svc> <deps>        -> dependencias de ese svc
+      #   odin uninstall odin [--purge]                -> el propio Odín
       while [ $# -gt 0 ]; do
         case "$1" in
           odin|Odin|ODIN) UNINSTALL_TARGET="odin"; shift ;;
-          --service)
-            [ $# -ge 2 ] || { error "--service para uninstall requiere un nombre"; usage; exit 2; }
-            UNINSTALL_SERVICE="$2"; shift 2 ;;
-          --service=*) UNINSTALL_SERVICE="${1#*=}"; shift ;;
+          --dependencies|--dependency)
+            DO_UNINSTALL=1; UNINSTALL_MODE="dependencies"; shift ;;
+          --dependencies=*|--dependency=*)
+            DO_UNINSTALL=1; UNINSTALL_MODE="dependencies"
+            case "${1#*=}" in
+              "") ;;
+              *) UNINSTALL_TARGET="${1#*=}" ;;
+            esac
+            shift ;;
+          --services|--service)
+            # --service acepta valor (nombre|lista); --services también, y
+            # como plural puede venir sin valor (modo servicios + --all/destino).
+            if [ "$1" = "--services" ]; then
+              DO_UNINSTALL=1; UNINSTALL_MODE="services"; shift
+            else
+              [ $# -ge 2 ] || { error "--service para uninstall requiere un nombre"; usage; exit 2; }
+              DO_UNINSTALL=1; UNINSTALL_MODE="service"; UNINSTALL_SERVICE="$2"; shift 2
+            fi ;;
+          --services=*) DO_UNINSTALL=1; UNINSTALL_MODE="services"; UNINSTALL_TARGET="${1#*=}"; shift ;;
+          --service=*)
+            DO_UNINSTALL=1
+            UNINSTALL_MODE="service"
+            UNINSTALL_SERVICE="${1#*=}"; shift ;;
           --all) UNINSTALL_ALL=1; shift ;;
           --purge) UNINSTALL_PURGE=1; shift ;;
           --force|-f) UNINSTALL_FORCE=1; shift ;;
           --) shift; break ;;
           -*) error "Flag desconocida para uninstall: $1"; usage; exit 2 ;;
           *)
+            # Destino posicional: en modo services son nombres de servicio;
+            # en el resto (default/dependencies/service) son dependencias.
             if [ -n "$UNINSTALL_TARGET" ] && [ "$UNINSTALL_TARGET" != "odin" ]; then
               UNINSTALL_TARGET="${UNINSTALL_TARGET},$1"
             else
               UNINSTALL_TARGET="$1"
+              # Sin modo explícito, un token suelto sigue siendo dependencia.
+              if [ -z "$UNINSTALL_MODE" ]; then UNINSTALL_MODE="dependencies"; fi
             fi
             shift ;;
         esac
@@ -253,12 +284,23 @@ main() {
       uninstall_odin_itself "$UNINSTALL_PURGE"
       exit $?
     fi
+    if [ "$UNINSTALL_MODE" = "services" ] || { [ "$UNINSTALL_MODE" = "service" ] && [ -z "$UNINSTALL_TARGET" ] && [ "$UNINSTALL_ALL" -eq 0 ]; }; then
+      # --services <nombres>|--all  |  --service <nombre> (sin deps: ese servicio, todo)
+      if [ "$UNINSTALL_MODE" = "service" ]; then
+        uninstall_services "$UNINSTALL_SERVICE"
+      elif [ "$UNINSTALL_ALL" -eq 1 ]; then
+        uninstall_services ""
+      else
+        uninstall_services "$UNINSTALL_TARGET"
+      fi
+      exit $?
+    fi
     if [ "$UNINSTALL_ALL" -eq 1 ]; then
       uninstall_deps_for_service "" "$UNINSTALL_SERVICE"
       exit $?
     fi
     if [ -z "$UNINSTALL_TARGET" ]; then
-      error "Uso: odin uninstall [--service <nombre>] <dependencia>[,<dependencia>...] | --all | odin [--purge]"
+      error "Uso: odin uninstall [--dependencies|--services] [--all|<destinos>] [--service <nombre>] | odin [--purge]"
       usage
       exit 2
     fi
