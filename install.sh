@@ -85,8 +85,20 @@ odin_load_modules() {
       # shellcheck disable=SC1090
       . "$src_dir/$mod"
     elif command -v curl >/dev/null 2>&1; then
+      # Repos privados: propagar el token SOLO si ya está en el entorno.
+      # (El primer curl lo trae el usuario; estos módulos son llamadas hijas.)
+      local -a _auth=()
+      case "$base/$mod" in
+        *raw.githubusercontent.com*)
+          if [ -n "${GITHUB_TOKEN:-}" ]; then
+            _auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
+          elif [ -n "${GH_TOKEN:-}" ]; then
+            _auth=(-H "Authorization: Bearer $GH_TOKEN")
+          fi
+          ;;
+      esac
       # shellcheck disable=SC1090
-      . <(curl -fsSL --ssl-no-revoke "$base/$mod") || {
+      . <(curl -fsSL --ssl-no-revoke "${_auth[@]}" "$base/$mod") || {
         printf '%s[err]%s  No se pudo cargar el módulo %s desde %s/%s
 ' "$C_RED" "$C_RESET" "$mod" "$base" >&2
         exit 1

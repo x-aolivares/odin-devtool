@@ -32,7 +32,19 @@ persist_path() {
 
 download() {
   local url="$1" out="$2"
-  if command -v curl >/dev/null 2>&1; then curl -fsSL --ssl-no-revoke --retry 3 --retry-delay 1 -o "$out" "$url"
+  # Mismo criterio que el loader: autenticar solo descargas de GitHub si ya
+  # hay token en el entorno (nunca enviarlo a hosts públicos de terceros).
+  local -a _auth=()
+  case "$url" in
+    *raw.githubusercontent.com*)
+      if [ -n "${GITHUB_TOKEN:-}" ]; then
+        _auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
+      elif [ -n "${GH_TOKEN:-}" ]; then
+        _auth=(-H "Authorization: Bearer $GH_TOKEN")
+      fi
+      ;;
+  esac
+  if command -v curl >/dev/null 2>&1; then curl -fsSL --ssl-no-revoke "${_auth[@]}" --retry 3 --retry-delay 1 -o "$out" "$url"
   elif command -v wget >/dev/null 2>&1; then wget -O "$out" "$url"
   else die "No hay curl ni wget para descargar: $url"; fi
 }

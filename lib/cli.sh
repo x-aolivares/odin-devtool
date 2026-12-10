@@ -76,7 +76,9 @@ ensure_odin_wrapper() {
     printf '%s\n' '#!/usr/bin/env bash'
     printf '%s\n' '# Generado por Odin: ejecuta siempre el install.sh de master.'
     printf 'ODIN_INSTALL_URL="${ODIN_INSTALL_URL:-%s}"\n' "$ODIN_INSTALL_URL"
-    printf '%s\n' 'exec bash <(curl -fsSL --ssl-no-revoke "$ODIN_INSTALL_URL") "$@"'
+    printf '%s\n' '_auth=()'
+    printf '%s\n' 'if [ -n "${GITHUB_TOKEN:-}" ]; then _auth=(-H "Authorization: Bearer $GITHUB_TOKEN"); elif [ -n "${GH_TOKEN:-}" ]; then _auth=(-H "Authorization: Bearer $GH_TOKEN"); fi'
+    printf '%s\n' 'exec bash <(curl -fsSL --ssl-no-revoke "${_auth[@]}" "$ODIN_INSTALL_URL") "$@"'
   } > "$wrapper"
   chmod +x "$wrapper" 2>/dev/null || true
   prepend_path "$(win_to_posix "$bin_dir")"
