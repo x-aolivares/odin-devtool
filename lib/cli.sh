@@ -31,7 +31,9 @@ Opciones:
                        (horus-devtool, ares-devtool, cli, …) y con qué
                        versión quedaron registrados por dependencia.
   --service <name>     Nombre del consumidor/servicio (ej: horus-devtool,
-                       ares-devtool). En 'odin install' es opcional ('user').
+                       ares-devtool). En 'odin install'/'odin uninstall'
+                       es opcional: install registra 'user', uninstall
+                       libera a 'user' (o al nombre indicado).
   --need <caps>        Dependencias separadas por coma (o repetir flag).
                        Forma 'dep:versión' (ej: python:3.14.10, java:26):
                        instala esa versión y la deja pineada en
@@ -41,9 +43,12 @@ Opciones:
                          odin uninstall python
                          odin uninstall python,java
                          odin uninstall --all
-                       Libera solo a 'user'; si no queda nadie, borra la
-                       instalación. Con otros consumidores vivos, conserva
-                       (salvo --force). 'odin uninstall odin [--purge]'
+                         odin uninstall --service <nombre> python
+                         odin uninstall --service=<nombre> --all
+                       Libera al servicio indicado (default 'user'; el
+                       legado 'cli' se trata como 'user'); si no queda nadie,
+                       borra la instalación. Con otros consumidores vivos,
+                       conserva (salvo --force). 'odin uninstall odin [--purge]'
                        desinstala el propio Odín.
   --force              (uninstall) Borra aun si otros consumidores la usan
   --purge              (uninstall odin) Borra también tools/ y state/

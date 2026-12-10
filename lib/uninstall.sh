@@ -18,6 +18,13 @@
 # --force explícito (con advertencia, nunca en silencio).
 
 UNINSTALL_FORCE=0
+UNINSTALL_SERVICE="user"
+
+# Normaliza el nombre de servicio pedido en uninstall:
+# el legado 'cli' es el mismo consumidor manual que hoy se llama 'user'.
+normalize_uninstall_service() {
+  if [ "$1" = "cli" ]; then printf '%s' "user"; else printf '%s' "$1"; fi
+}
 
 # Quita el pin local de una capacidad (en toolchain.local.env).
 clear_local_pin() {
@@ -52,26 +59,27 @@ remove_dependency_install() {
   clear_local_pin "$cap"
 }
 
-# Libera a 'user' de UNA dependencia y hace GC si queda sola.
+# Libera a UN servicio de UNA dependencia y hace GC si queda sola.
+# $1 = cap normalizada, $2 = servicio (default 'user'; 'cli' se normaliza a 'user').
 # Retorna: 0 = desinstalada de verdad;
-#          1 = sigue viva (otros consumidores, o 'user' no era consumidor);
+#          1 = sigue viva (otros consumidores, o ese servicio no era consumidor);
 #          2 = no estaba registrada (nada que hacer, no cuenta como desinstalada).
 # Nunca reporta "desinstalada" si no se borró nada.
-uninstall_dependency_for_user() {
-  # $1 = cap normalizada
-  local cap="$1"
+uninstall_dependency_for_service() {
+  local cap="$1" svc="${2:-user}"
+  svc="$(normalize_uninstall_service "$svc")"
   local f; f="$(reg_file "$cap")"
   if [ ! -f "$f" ]; then
     info "[$cap] no está registrado en Odín (nada que desinstalar)"
     return 2
   fi
-  local was_user=0
-  if reg_list_consumers "$cap" | grep -qFx "user"; then
-    was_user=1
-    reg_remove_consumer "$cap" "user"
-    info "[$cap] consumidor 'user' desregistrado"
+  local was_svc=0
+  if reg_list_consumers "$cap" | grep -qFx "$svc"; then
+    was_svc=1
+    reg_remove_consumer "$cap" "$svc"
+    info "[$cap] consumidor '$svc' desregistrado"
   else
-    info "[$cap] 'user' no es consumidor (consumidores: $(reg_list_consumers "$cap" | tr '\n' ',' | sed 's/,$//'))"
+    info "[$cap] '$svc' no es consumidor (consumidores: $(reg_list_consumers "$cap" | tr '\n' ',' | sed 's/,$//'))"
   fi
   local remaining; remaining="$(reg_list_consumers "$cap" | grep -c . 2>/dev/null || true)"
   remaining="${remaining:-0}"
@@ -87,17 +95,22 @@ uninstall_dependency_for_user() {
     return 0
   fi
   local who; who="$(reg_list_consumers "$cap" | tr '\n' ',' | sed 's/,$//')"
-  if [ "$was_user" -eq 1 ]; then
-    warn "[$cap] se conserva: todavía lo usan: $who  (si querés forzarlo: odin uninstall $cap --force)"
+  if [ "$was_svc" -eq 1 ]; then
+    warn "[$cap] se conserva: todavía lo usan: $who  (si querés forzarlo: odin uninstall $cap --force${svc:+ --service $svc})"
   else
-    warn "[$cap] se conserva: 'user' no era consumidor y la usan: $who  (forzar con: odin uninstall $cap --force)"
+    warn "[$cap] se conserva: '$svc' no era consumidor y la usan: $who  (forzar con: odin uninstall $cap --force${svc:+ --service $svc})"
   fi
   return 1
 }
 
-uninstall_deps_for_user() {
+# Compat: el nombre histórico era solo para 'user'.
+uninstall_dependency_for_user() { uninstall_dependency_for_service "$1" "user"; }
+
+uninstall_deps_for_service() {
   # $1 = lista separada por comas de dependencias (forma dep[:versión] tolerada:
-  # solo se usa el nombre). Sin lista → todas donde 'user' está registrado.
+  # solo se usa el nombre). Sin lista → todas donde el servicio está registrado.
+  # $2 = servicio a liberar (default 'user'; 'cli' se normaliza a 'user').
+  local svc; svc="$(normalize_uninstall_service "${2:-user}")"
   local -a targets=()
   if [ -n "${1:-}" ]; then
     # Ojo: nada de `local IFS=','` — rompería el word-splitting de
@@ -119,30 +132,30 @@ uninstall_deps_for_user() {
       targets+=("$c")
     done
   else
-    # --all: todas las que tienen a 'user' registrado (incl. el legado 'cli',
-    # que reg_list_consumers ya expone como 'user'). No fuerza: si quedan
+    # --all: todas las que tienen a este servicio registrado ('cli' ya se
+    # expone como 'user' vía reg_list_consumers). No fuerza: si quedan
     # otros consumidores, cada una se conserva con aviso.
     local f cap
     for f in "$STATE_DIR"/*.state; do
       [ -f "$f" ] || continue
       cap="$(basename "$f" .state)"
       is_known_cap "$cap" || continue
-      if reg_list_consumers "$cap" | grep -qFx "user"; then
+      if reg_list_consumers "$cap" | grep -qFx "$svc"; then
         targets+=("$cap")
       fi
     done
   fi
   if [ "${#targets[@]}" -eq 0 ]; then
-    info "Sin dependencias registradas para 'user' (nada que desinstalar)"
+    info "Sin dependencias registradas para '$svc' (nada que desinstalar)"
     return 0
   fi
-  # Con --force explícito y destino concreto, aunque 'user' no sea
+  # Con --force explícito y destino concreto, aunque el servicio no sea
   # consumidor se borra igual (el guardián es el flag, no el registro). Ya
-  # está cubierto por uninstall_dependency_for_user (remaining>0 + force).
+  # está cubierto por uninstall_dependency_for_service (remaining>0 + force).
   local -a done_list=() kept_list=() untouched_list=()
   local c rc
   for c in "${targets[@]}"; do
-    uninstall_dependency_for_user "$c"; rc=$?
+    uninstall_dependency_for_service "$c" "$svc"; rc=$?
     if [ "$rc" -eq 0 ]; then
       done_list+=("$c")
     elif [ "$rc" -eq 2 ]; then
@@ -152,12 +165,15 @@ uninstall_deps_for_user() {
     fi
   done
   echo
-  info "Resumen uninstall (user):"
+  info "Resumen uninstall ($svc):"
   echo "  desinstaladas: ${done_list[*]:-ninguna}"
   echo "  conservadas (otros consumidores): ${kept_list[*]:-ninguna}"
   echo "  sin cambios (no registradas): ${untouched_list[*]:-ninguno}"
   [ "${#kept_list[@]}" -eq 0 ]
 }
+
+# Compat: el nombre histórico era solo para 'user'.
+uninstall_deps_for_user() { uninstall_deps_for_service "${1:-}" "user"; }
 
 # Quita de ~/.bashrc los bloques que Odín persistió (`# odin: <label>`
 # + el `if [ -d ... ]` siguiente de persist_path, y exports sueltos

@@ -137,16 +137,22 @@ while [ $# -gt 0 ]; do
       DO_UNINSTALL=1
       shift
       # Consume flags y el argumento de destino de esta misma línea.
+      # Acepta --service <nombre> / --service=<nombre> en cualquier posición:
+      # libera a ESE servicio (default 'user'; 'cli' es el legado de 'user').
       while [ $# -gt 0 ]; do
         case "$1" in
           odin|Odin|ODIN) UNINSTALL_TARGET="odin"; shift ;;
+          --service)
+            [ $# -ge 2 ] || { error "--service para uninstall requiere un nombre"; usage; exit 2; }
+            UNINSTALL_SERVICE="$2"; shift 2 ;;
+          --service=*) UNINSTALL_SERVICE="${1#*=}"; shift ;;
           --all) UNINSTALL_ALL=1; shift ;;
           --purge) UNINSTALL_PURGE=1; shift ;;
           --force|-f) UNINSTALL_FORCE=1; shift ;;
           --) shift; break ;;
           -*) error "Flag desconocida para uninstall: $1"; usage; exit 2 ;;
           *)
-            if [ -n "$UNINSTALL_TARGET" ]; then
+            if [ -n "$UNINSTALL_TARGET" ] && [ "$UNINSTALL_TARGET" != "odin" ]; then
               UNINSTALL_TARGET="${UNINSTALL_TARGET},$1"
             else
               UNINSTALL_TARGET="$1"
@@ -248,15 +254,15 @@ main() {
       exit $?
     fi
     if [ "$UNINSTALL_ALL" -eq 1 ]; then
-      uninstall_deps_for_user ""
+      uninstall_deps_for_service "" "$UNINSTALL_SERVICE"
       exit $?
     fi
     if [ -z "$UNINSTALL_TARGET" ]; then
-      error "Uso: odin uninstall <dependencia>[,<dependencia>...] | --all | odin [--purge]"
+      error "Uso: odin uninstall [--service <nombre>] <dependencia>[,<dependencia>...] | --all | odin [--purge]"
       usage
       exit 2
     fi
-    uninstall_deps_for_user "$UNINSTALL_TARGET"
+    uninstall_deps_for_service "$UNINSTALL_TARGET" "$UNINSTALL_SERVICE"
     exit $?
   fi
 
