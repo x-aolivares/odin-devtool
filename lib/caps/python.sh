@@ -5,9 +5,23 @@ cap_path_python()    { echo "$TOOLS_DIR/python"; }
 # Deja pip utilizable en un Python embed ya extraído. El embed reciente
 # (3.15+) ya no lo trae: se instala con get-pip.py del propio intérprete.
 # Retorna 0 solo si `python -m pip --version` responde al final.
+ensure_embed_paths() {
+  # Habilita site-packages en TODOS los ._pth del embed (ver ensure_python:
+  # mezclar versiones deja ._pth viejos que el intérprete nuevo no lee).
+  local dest="$1" pth
+  for pth in "$dest"/python*._pth; do
+    [ -f "$pth" ] || continue
+    grep -qx 'import site' "$pth" || echo 'import site' >> "$pth"
+    grep -qx 'Lib\\site-packages' "$pth" || echo 'Lib\site-packages' >> "$pth"
+  done
+}
+
 ensure_python_pip() {
   # $1 = ruta al ejecutable python
   local pyexe="$1"
+  # Sin site-packages en el sys.path, get-pip instala en un sitio invisible:
+  # primero el parcheo de ._pth, después el chequeo de pip.
+  ensure_embed_paths "$(dirname "$pyexe")"
   if "$pyexe" -m pip --version >/dev/null 2>&1; then
     return 0
   fi
@@ -59,12 +73,9 @@ ensure_python() {
         powershell.exe -NoProfile -Command "Expand-Archive -Force -Path '$(cygpath -w "$tmp" 2>/dev/null || echo "$tmp")' -DestinationPath '$(cygpath -w "$dest" 2>/dev/null || echo "$dest")'"
       else rm -f "$tmp"; error "Necesito unzip o PowerShell para extraer Python"; return 1; fi
       rm -f "$tmp"
-      # enable site-packages in embedded python
-      local pth; pth="$(ls "$dest"/python*._pth 2>/dev/null | head -n1 || true)"
-      if [ -n "$pth" ]; then
-        grep -q '^import site' "$pth" || echo 'import site' >> "$pth"
-        grep -q '^Lib\site-packages' "$pth" || echo 'Lib\site-packages' >> "$pth"
-      fi
+      # enable site-packages en el embed (helper compartido con la reparación
+      # in situ: parchea todos los ._pth, no solo el primero).
+      ensure_embed_paths "$dest"
       # ensure pip: el embed reciente (3.15+) ya no lo trae. Si no queda pip,
       # la instalación NO es usable: se reporta FALLÓ (nada de éxito falso).
       if ! ensure_python_pip "$dest/python.exe"; then
