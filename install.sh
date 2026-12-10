@@ -16,6 +16,9 @@
 # Variables opcionales:
 #   ODIN_NO_RELOAD=1   no abrir una shell interactiva nueva tras instalar el
 #                      comando `odin` (modo standalone)
+#   --remote           (install/uninstall) refresca Odín desde master antes
+#                      de actuar: baja el install.sh remoto y se re-ejecuta
+#                      con los mismos argumentos (toolchain + módulos nuevos)
 set -uo pipefail
 
 ODIN_VERSION="0.1.0"
@@ -54,6 +57,51 @@ case "$(uname -m 2>/dev/null || echo x86_64)" in
 esac
 
 mkdir -p "$TOOLS_DIR" "$STATE_DIR" "$LOG_DIR" "$ODIN_HOME/bin"
+
+# --- --remote: refrescar desde master ANTES de cargar módulos -------------
+# Si la corrida trae --remote, se baja el install.sh remoto (misma URL base)
+# y se re-ejecuta con los argumentos originales. Así toolchain, módulos y
+# entrypoint son siempre los de master, y la acción (install/uninstall) corre
+# ya con el código actualizado. Sin --remote no se toca nada de esto.
+odin_maybe_remote_refresh() {
+  local has_remote=0 a
+  for a in "$@"; do [ "$a" = "--remote" ] && has_remote=1; done
+  [ "$has_remote" -eq 1 ] || return 0
+
+  # Evitar loop infinito: la re-ejecución ya viene refrescada.
+  [ "${ODIN_REMOTE_REFRESHED:-0}" = "1" ] && return 0
+
+  command -v curl >/dev/null 2>&1 || {
+    printf '%s[err]%s  --remote necesita curl para refrescar Odín desde %s\n' "$C_RED" "$C_RESET" "$ODIN_INSTALL_URL" >&2
+    exit 1
+  }
+
+  local -a _auth=()
+  case "$ODIN_INSTALL_URL" in
+    *raw.githubusercontent.com*)
+      if [ -n "${GITHUB_TOKEN:-}" ]; then
+        _auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
+      elif [ -n "${GH_TOKEN:-}" ]; then
+        _auth=(-H "Authorization: Bearer $GH_TOKEN")
+      fi
+      ;;
+  esac
+
+  printf '%s[odin]%s Refrescando Odín desde master (--remote) ...\n' "$C_CYAN" "$C_RESET"
+  local tmp
+  tmp="$(mktemp "${ODIN_HOME}/install-remote.XXXXXX.sh")"
+  if ! curl -fsSL --ssl-no-revoke "${_auth[@]}" -o "$tmp" "$ODIN_INSTALL_URL"; then
+    printf '%s[err]%s  No se pudo refrescar Odín desde %s\n' "$C_RED" "$C_RESET" "$ODIN_INSTALL_URL" >&2
+    rm -f "$tmp"
+    exit 1
+  fi
+  # Quitar --remote: la corrida refrescada ya es la versión de master.
+  local -a _args=()
+  for a in "$@"; do [ "$a" != "--remote" ] && _args+=("$a"); done
+  ODIN_REMOTE_REFRESHED=1 exec bash "$tmp" "${_args[@]}"
+}
+
+odin_maybe_remote_refresh "$@"
 
 # --- Módulos (lib/) -------------------------------------------------------
 # install.sh sigue siendo el ÚNICO entrypoint público: Horus/Ares lo
@@ -130,6 +178,8 @@ UNINSTALL_TARGET=""
 UNINSTALL_FORCE=0
 UNINSTALL_MODE=""
 UNINSTALL_SERVICE="user"
+INSTALL_MODE=""
+INSTALL_ALL=0
 declare -a NEEDS=()
 declare -a NEED_VERSIONS=()
 
@@ -175,6 +225,7 @@ while [ $# -gt 0 ]; do
             UNINSTALL_SERVICE="${1#*=}"; shift ;;
           --all) UNINSTALL_ALL=1; shift ;;
           --purge) UNINSTALL_PURGE=1; shift ;;
+          --remote) shift ;;  # ya refrescado arriba; se tolera repetido
           --force|-f) UNINSTALL_FORCE=1; shift ;;
           --) shift; break ;;
           -*) error "Flag desconocida para uninstall: $1"; usage; exit 2 ;;
@@ -194,8 +245,34 @@ while [ $# -gt 0 ]; do
       break ;;
     install)
       # Forma corta declarativa: odin install python:3.15.3[,awscli:1.48.15]
-      # Los tokens que siguen se parsean abajo como dependencias sueltas.
-      shift ;;
+      #   odin install --dependencies --all [--remote]
+      # Los tokens que siguen se parsean abajo como dependencias sueltas,
+      # salvo los dedicados --dependencies/--dependency/--all/--remote.
+      INSTALL_MODE="dependencies"
+      shift
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --dependencies|--dependency) INSTALL_MODE="dependencies"; shift ;;
+          --dependencies=*|--dependency=*)
+            INSTALL_MODE="dependencies"
+            case "${1#*=}" in
+              "") ;;
+              *)
+                IFS=',' read -r -a _parts <<< "${1#*=}"
+                for _p in "${_parts[@]}"; do NEEDS+=("$_p"); NEED_VERSIONS+=(""); done ;;
+            esac
+            shift ;;
+          --all) INSTALL_ALL=1; shift ;;
+          --remote) shift ;;
+          --service|--service=*) break ;;  # lo resuelve el parser externo
+          -*) error "Flag desconocida para install: $1"; usage; exit 2 ;;
+          *)
+            IFS=',' read -r -a _parts <<< "$1"
+            for _p in "${_parts[@]}"; do NEEDS+=("$_p"); NEED_VERSIONS+=(""); done
+            shift ;;
+        esac
+      done
+      break ;;
     --service) SERVICE="${2:-}"; shift 2 ;;
     --service=*) SERVICE="${1#*=}"; shift ;;
     --need)
@@ -308,12 +385,24 @@ main() {
     exit $?
   fi
 
+  # `odin install --dependencies --all [--remote]`: todas las del toolchain.
+  # --remote ya se resolvió arriba (refresco + re-ejecución); acá solo se
+  # expande --all a las conocidas, respetando pins locales y ODIN_* (las
+  # versiones explícitas por argumento, si las hay, ya quedaron aplicadas).
+  if [ "$INSTALL_ALL" -eq 1 ]; then
+    local _c
+    for _c in $KNOWN_CAPS; do
+      NEEDS+=("$_c"); NEED_VERSIONS+=("")
+    done
+  fi
+
   # Sin argumentos (one-liner pelado): solo el comando `odin`.
   # No confunde con Horus/Ares: ellos siempre pasan --service/--need/--release
   # y nunca llegan acá.
   if [ -z "$SERVICE" ] && [ "$RELEASE" -eq 0 ] && [ "$LIST" -eq 0 ] \
     && [ "$SHOW_SERVICES" -eq 0 ] && [ "$SHOW_DEPENDENCIES" -eq 0 ] \
     && [ "$SHOW_VERSION" -eq 0 ] && [ "$DO_UNINSTALL" -eq 0 ] \
+    && [ "$INSTALL_ALL" -eq 0 ] \
     && [ "${#NEEDS[@]}" -eq 0 ]; then
     install_standalone
     exit 0

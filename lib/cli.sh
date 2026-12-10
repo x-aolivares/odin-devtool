@@ -8,6 +8,7 @@ Uso:
        (no instala Python/Java/etc.: eso es install, vía Horus/Ares o a mano)
   odin install python:3.15.3
   odin install python:3.15.3,awscli:1.48.15
+  odin install --dependencies --all [--remote]
   odin uninstall python
   odin uninstall --all
   odin uninstall --dependencies python,java
@@ -27,8 +28,14 @@ Opciones:
   install [deps]       Instala dependencias declaradas (forma corta para humanos):
                          odin install python:3.15.3
                          odin install python:3.15.3,awscli:1.48.15
+                         odin install --dependencies --all
                        Sin --service, el consumidor queda registrado como 'user'.
                        Acepta también las formas largas (--service/--need).
+  --remote             (install/uninstall) Primero refresca Odín desde master
+                       (install.sh + módulos + toolchain) y re-ejecuta la
+                       acción ya con el código nuevo:
+                         odin install --dependencies --all --remote
+                         odin uninstall --dependencies --all --remote
   --dependencies       Lista las dependencias que Odín puede instalar:
                        versión objetivo resuelta, destino, estado/consumidores.
   --services           Lista los SERVICIOS del ecosistema registrados
