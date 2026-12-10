@@ -29,6 +29,14 @@ bash <(curl -fsSL https://raw.githubusercontent.com/x-aolivares/odin-devtool/mas
 
 `python`, `node`, `npm`, `angular`, `java`, `maven`, `awscli`, `session-manager`, `kafka`
 
+## Flujo de ramas
+
+Sin rama `development` (eliminada): todo nace de `master`.
+
+- `release/<CODIGO>` nace de `master`; `feature/<CODIGO>-<descripcion>` también nace de `master`.
+- El PR de una feature va a **su** release; el PR de la release va solo a `master` (merge commit).
+- Lo valida `.github/workflows/validation-for-the-branch-workflow.yml`.
+
 ## Estado
 
 - `~/.odin/tools/` binarios/runtime compartidos
