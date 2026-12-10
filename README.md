@@ -44,7 +44,7 @@ Odín garantiza las capacidades pedidas con `--need`, en las versiones de `toolc
 7. **Session Manager Plugin** — en `~/.odin/tools/session-manager-plugin` (user-level).
 8. **Kafka** — server + Kafdrop UI en `~/.odin/tools/kafka`.
 
-> Para subir una versión del toolchain, editá el valor en `toolchain.env` (o la variable `ODIN_*` correspondiente) y volvé a ejecutar el bootstrap.
+> Para subir una versión del toolchain, editá el valor en `toolchain.env` (o la variable `ODIN_*` correspondiente) y volvé a ejecutar el bootstrap. Para probar otra versión **sin tocar el repo**, ver [Versiones por argumento](#versiones-por-argumento).
 
 ## Comandos
 
@@ -58,9 +58,27 @@ bash <(curl -fsSL https://raw.githubusercontent.com/x-aolivares/odin-devtool/mas
 bash <(curl -fsSL https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) \
   --service horus-devtool --release
 
-# Ver estado
+# Ver estado (solo lo instalado) / ver el catálogo completo
 bash <(curl -fsSL https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) --list
+bash <(curl -fsSL https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) --services
+
+# Versión de Odín
+bash <(curl -fsSL https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) --version
 ```
+
+### Versiones por argumento
+
+Se puede pedir una versión distinta a la del `toolchain.env` de `master` **sin modificar el repo**, con la forma `capacidad:versión` dentro de `--need`:
+
+```bash
+bash install.sh --service horus-devtool --need python:3.14.10,java:26,maven:3.9.16
+```
+
+La versión pedida se aplica a esa corrida y queda **pineada en `~/.odin/toolchain.local.env`** (fuera del repo), para que las corridas siguientes —de cualquier consumidor— la respeten en vez de pisarla con la del toolchain. Precedencia de versión objetivo: `capacidad:versión` > variable `ODIN_<CAP>_VERSION` > pin local > `toolchain.env` del repo. El `toolchain.env` de `master` nunca se modifica desde la CLI.
+
+El binario `odin` se genera en `~/.odin/bin` (y queda en el PATH persistido) la primera vez que corre cualquier comando: ejecuta siempre el `install.sh` de `master`. Con él, `odin install python:3.14.10`, `odin --services` y `odin --version` funcionan sin clonar el repo (sin `--service`, el consumidor es `cli`).
+
+> Hay **una sola instalación compartida por capacidad** en disco y PATH: si dos consumidores piden versiones distintas, la última corrida gana y Odín avisa del conflicto al registrar (`[cap] ojo: 'x' quedó registrado con versión …`). El registro guarda la versión por consumidor (`consumer=nombre@versión`).
 
 ## Capacidades
 
@@ -82,7 +100,7 @@ Alias: `mvn` → `maven`, `nodejs` → `node`, `aws`/`aws-cli` → `awscli`, `ss
 
 ## Configuración
 
-Las versiones objetivo viven en `toolchain.env` (source of truth). Se pueden sobrescribir por variable de entorno sin tocar el archivo: `ODIN_PYTHON_VERSION`, `ODIN_NODE_VERSION`, `ODIN_NPM_VERSION`, `ODIN_ANGULAR_CLI_VERSION`, `ODIN_JAVA_VERSION`, `ODIN_MAVEN_VERSION`, `ODIN_KAFKA_VERSION`, `ODIN_SCALA_VERSION`, `ODIN_KAFDROP_VERSION`.
+Las versiones objetivo viven en `toolchain.env` (source of truth). Se pueden sobrescribir sin tocar el archivo, en este orden: argumento `capacidad:versión` en `--need` > variable de entorno (`ODIN_PYTHON_VERSION`, `ODIN_NODE_VERSION`, `ODIN_NPM_VERSION`, `ODIN_ANGULAR_CLI_VERSION`, `ODIN_JAVA_VERSION`, `ODIN_MAVEN_VERSION`, `ODIN_KAFKA_VERSION`, `ODIN_SCALA_VERSION`, `ODIN_KAFDROP_VERSION`) > pin local `~/.odin/toolchain.local.env` (lo escribe Odín al instalar con `cap:versión`).
 
 ## Flujo de ramas
 
