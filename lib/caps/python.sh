@@ -2,6 +2,27 @@
 cap_version_python() { echo "$PYTHON_VERSION"; }
 cap_path_python()    { echo "$TOOLS_DIR/python"; }
 
+# Deja pip utilizable en un Python embed ya extraído. El embed reciente
+# (3.15+) ya no lo trae: se instala con get-pip.py del propio intérprete.
+# Retorna 0 solo si `python -m pip --version` responde al final.
+ensure_python_pip() {
+  # $1 = ruta al ejecutable python
+  local pyexe="$1"
+  if "$pyexe" -m pip --version >/dev/null 2>&1; then
+    return 0
+  fi
+  local getpip="$TOOLS_DIR/get-pip.py"
+  download "https://bootstrap.pypa.io/get-pip.py" "$getpip" \
+    || { error "No se pudo descargar get-pip.py para instalar pip en $pyexe"; return 1; }
+  "$pyexe" "$getpip" --no-warn-script-location >/dev/null 2>&1 || true
+  rm -f "$getpip"
+  if ! "$pyexe" -m pip --version >/dev/null 2>&1; then
+    error "$pyexe quedó SIN pip utilizable tras get-pip.py (revisá el embed de python.org)."
+    return 1
+  fi
+  return 0
+}
+
 ensure_python() {
   local dest; dest="$(cap_path_python)"
   local pyexe
@@ -9,9 +30,18 @@ ensure_python() {
   if [ -x "$pyexe" ]; then
     local ver; ver="$($pyexe -V 2>&1 | awk '{print $2}' || true)"
     if [[ "$ver" == "$PYTHON_VERSION"* ]]; then
-      success "Python $ver ya instalado ($pyexe)"
+      # Ya instalado != utilizable: el embed 3.15+ puede no traer pip (o una
+      # corrida anterior pudo quedar a medias). Se repara in situ sin tocar
+      # el resto de la instalación.
+      if ! ensure_python_pip "$pyexe"; then
+        error "Python $ver está instalado pero SIN pip; no se registra como OK. (Reintentá o desinstalá la dependencia: odin uninstall python)"
+        return 1
+      fi
+      success "Python $ver ya instalado (con pip) ($pyexe)"
       prepend_path "$(dirname "$pyexe")"
+      [ "$PLATFORM" = "windows" ] && [ -d "$dest/Scripts" ] && prepend_path "$dest/Scripts"
       [ "$PLATFORM" != "windows" ] && prepend_path "$dest/bin"
+      hash -r 2>/dev/null || true
       return 0
     fi
     info "Python $ver difiere de $PYTHON_VERSION; se reinstala."
@@ -37,15 +67,7 @@ ensure_python() {
       fi
       # ensure pip: el embed reciente (3.15+) ya no lo trae. Si no queda pip,
       # la instalación NO es usable: se reporta FALLÓ (nada de éxito falso).
-      if ! "$dest/python.exe" -m pip --version >/dev/null 2>&1; then
-        local getpip="$TOOLS_DIR/get-pip.py"
-        download "https://bootstrap.pypa.io/get-pip.py" "$getpip" \
-          || { error "No se pudo descargar get-pip.py para instalar pip en Python $PYTHON_VERSION"; return 1; }
-        "$dest/python.exe" "$getpip" --no-warn-script-location >/dev/null 2>&1 || true
-        rm -f "$getpip"
-      fi
-      if ! "$dest/python.exe" -m pip --version >/dev/null 2>&1; then
-        error "Python $PYTHON_VERSION instalado SIN pip utilizable (revisá el embed de python.org o Rustup). No se registra como OK."
+      if ! ensure_python_pip "$dest/python.exe"; then
         return 1
       fi
       # El get-pip actual solo instala pip; los builds (setuptools.build_meta)
