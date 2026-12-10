@@ -10,7 +10,7 @@ Para tener el comando `odin` en la terminal (sin instalar ningún runtime), alca
 bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh)
 ```
 
-Eso genera `~/.odin/bin/odin`, lo deja en el PATH y abre una shell nueva ya lista para `odin --version`, `odin --services` y `odin install …` — sin `source ~/.bashrc` manual ni clonar el repo. (Con `ODIN_NO_RELOAD=1` no abre la shell nueva.)
+Eso genera `~/.odin/bin/odin`, lo deja en el PATH y abre una shell nueva ya lista para `odin --version`, `odin --dependencies`, `odin --services` y `odin install …` — sin `source ~/.bashrc` manual ni clonar el repo. (Con `ODIN_NO_RELOAD=1` no abre la shell nueva.)
 
 Los runtimes se instalan aparte, con `--need` (lo hacen Horus/Ares al instalarse, o a mano):
 
@@ -57,7 +57,11 @@ Odín garantiza las capacidades pedidas con `--need`, en las versiones de `toolc
 ## Comandos
 
 ```bash
-# Asegurar dependencias para un consumidor
+# Forma corta (humana): instalar dependencias declaradas, sin --service/--need
+odin install python:3.15.3
+odin install python:3.15.3,awscli:1.48.15
+
+# Asegurar dependencias para un consumidor (forma que usan Horus/Ares)
 bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) \
   --service horus-devtool \
   --need python,node,npm,angular,java,maven,awscli,session-manager,kafka
@@ -66,12 +70,13 @@ bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/
 bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) \
   --service horus-devtool --release
 
-# Ver estado (solo lo instalado) / ver el catálogo completo
+# Ver el catálogo de dependencias / los servicios registrados / lo instalado
+odin --dependencies
+odin --services
 bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) --list
-bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) --services
 
 # Versión de Odín
-bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) --version
+odin --version
 ```
 
 ### Versiones por argumento
@@ -84,7 +89,28 @@ bash install.sh --service horus-devtool --need python:3.14.10,java:26,maven:3.9.
 
 La versión pedida se aplica a esa corrida y queda **pineada en `~/.odin/toolchain.local.env`** (fuera del repo), para que las corridas siguientes —de cualquier consumidor— la respeten en vez de pisarla con la del toolchain. Precedencia de versión objetivo: `capacidad:versión` > variable `ODIN_<CAP>_VERSION` > pin local > `toolchain.env` del repo. El `toolchain.env` de `master` nunca se modifica desde la CLI.
 
-El binario `odin` se genera en `~/.odin/bin` (y queda en el PATH persistido) la primera vez que corre cualquier comando: ejecuta siempre el `install.sh` de `master`. Con él, `odin install python:3.14.10`, `odin --services` y `odin --version` funcionan sin clonar el repo (sin `--service`, el consumidor es `cli`).
+El binario `odin` se genera en `~/.odin/bin` (y queda en el PATH persistido) la primera vez que corre cualquier comando: ejecuta siempre el `install.sh` de `master`. Con él, `odin install python:3.14.10`, `odin --dependencies`, `odin --services` y `odin --version` funcionan sin clonar el repo (sin `--service`, el consumidor es `user`).
+
+Terminología: **servicio** = consumidora registrada (Horus, Ares, o `user` cuando instalás a mano desde la terminal); **dependencia** = lo que Odín instala (Python, Java, Maven…). `odin --services` lista los servicios con su versión registrada por dependencia; `odin --dependencies` lista el catálogo de dependencias.
+
+## Estructura del código
+
+`install.sh` es el **único entrypoint público** (lo descargan Horus/Ares por curl): parsea argumentos y carga los módulos de `lib/` en orden. Desde el repo se cargan desde `./lib`; por one-liner, el loader los baja desde la **misma base remota** que el propio `install.sh` (si falla uno, aborta). Cada flujo/dependencia vive en su archivo — tocar Python es tocar solo `lib/caps/python.sh`:
+
+```
+install.sh               # entrypoint: args + loader de módulos + main
+lib/
+  common.sh              # colores/info/success/warn/error + plataforma
+  toolchain.sh           # versiones: toolchain.env, pin local, ODIN_*, cap:versión
+  path.sh                # win_to_posix, prepend/persist PATH, download()
+  registry.sh            # ~/.odin/state/deps/*.state (consumidores + versiones)
+  caps/
+    python.sh  node.sh (incluye npm+angular)  java.sh  maven.sh
+    awscli.sh  session-manager.sh  kafka.sh
+  dispatch.sh            # cap_norm / cap_version / cap_path / cap_ensure
+  ensure.sh  release.sh  report.sh   # asegurar, liberar+GC, listar
+  cli.sh                 # usage, --version/--dependencies/--services, standalone
+```
 
 > Hay **una sola instalación compartida por capacidad** en disco y PATH: si dos consumidores piden versiones distintas, la última corrida gana y Odín avisa del conflicto al registrar (`[cap] ojo: 'x' quedó registrado con versión …`). El registro guarda la versión por consumidor (`consumer=nombre@versión`).
 
@@ -104,7 +130,7 @@ El binario `odin` se genera en `~/.odin/bin` (y queda en el PATH persistido) la 
 | `session-manager` | `latest` | `~/.odin/tools/session-manager-plugin` |
 | `kafka` | `KAFKA_VERSION` | `~/.odin/tools/kafka` |
 
-Alias: `mvn` → `maven`, `nodejs` → `node`, `aws`/`aws-cli` → `awscli`, `ssm` → `session-manager`.
+Alias: `mvn` → `maven`, `nodejs` → `node`, `aws`/`aws-cli`/`aws_cli` → `awscli`, `ssm` → `session-manager`.
 
 ## Configuración
 

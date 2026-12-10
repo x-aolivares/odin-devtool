@@ -1,0 +1,130 @@
+usage() {
+  cat <<EOF
+Odin - shared devtool bootstrap/runtime manager (v$ODIN_VERSION)
+
+Uso:
+  bash <(curl -fsSL --ssl-no-revoke <url>/install.sh)
+    └─ sin argumentos: instala el comando 'odin' y lo deja listo en la terminal
+       (no instala Python/Java/etc.: eso es install, vía Horus/Ares o a mano)
+  odin install python:3.15.3
+  odin install python:3.15.3,awscli:1.48.15
+  odin --dependencies
+  odin --services
+  install.sh --service <name> --need python,node,npm,...        (Horus/Ares)
+  install.sh --service <name> --need python:3.14.10,java:26
+  install.sh --service <name> --release
+  install.sh --list
+  install.sh --version
+
+Opciones:
+  install [deps]       Instala dependencias declaradas (forma corta para humanos):
+                         odin install python:3.15.3
+                         odin install python:3.15.3,awscli:1.48.15
+                       Sin --service, el consumidor queda registrado como 'user'.
+                       Acepta también las formas largas (--service/--need).
+  --dependencies       Lista las dependencias que Odín puede instalar:
+                       versión objetivo resuelta, destino, estado/consumidores.
+  --services           Lista los SERVICIOS del ecosistema registrados
+                       (horus-devtool, ares-devtool, cli, …) y con qué
+                       versión quedaron registrados por dependencia.
+  --service <name>     Nombre del consumidor/servicio (ej: horus-devtool,
+                       ares-devtool). En 'odin install' es opcional ('user').
+  --need <caps>        Dependencias separadas por coma (o repetir flag).
+                       Forma 'dep:versión' (ej: python:3.14.10, java:26):
+                       instala esa versión y la deja pineada en
+                       ~/.odin/toolchain.local.env (sin tocar el repo).
+  --release            Desregistra el servicio y hace GC de deps sin consumidores
+  --list               Muestra el estado de lo instalado (alias de --dependencies
+                       filtrado a lo registrado; salida pensada para scripts)
+  --version            Imprime la versión de Odín
+  -h, --help           Ayuda
+
+Entorno:
+  ODIN_NO_RELOAD=1     En modo standalone, no abrir una shell nueva al final
+
+Dependencias: $KNOWN_CAPS
+
+Precedencia de versión: dep:versión > ODIN_<DEP>_VERSION > pin local
+(~/.odin/toolchain.local.env) > toolchain.env del repo (master).
+Alias de dependencia: aws_cli/aws-cli/aws → awscli; mvn → maven; ssm → session-manager.
+EOF
+}
+
+print_version() {
+  printf 'odin %s\n' "$ODIN_VERSION"
+}
+
+ensure_odin_wrapper() {
+  # Genera ~/.odin/bin/odin (wrapper mínimo que ejecuta master) y lo deja
+  # en el PATH persistido. Idempotente.
+  local bin_dir="$ODIN_HOME/bin" wrapper="$ODIN_HOME/bin/odin"
+  mkdir -p "$bin_dir"
+  {
+    printf '%s\n' '#!/usr/bin/env bash'
+    printf '%s\n' '# Generado por Odin: ejecuta siempre el install.sh de master.'
+    printf 'ODIN_INSTALL_URL="${ODIN_INSTALL_URL:-%s}"\n' "$ODIN_INSTALL_URL"
+    printf '%s\n' 'exec bash <(curl -fsSL --ssl-no-revoke "$ODIN_INSTALL_URL") "$@"'
+  } > "$wrapper"
+  chmod +x "$wrapper" 2>/dev/null || true
+  prepend_path "$(win_to_posix "$bin_dir")"
+  persist_path "$(win_to_posix "$bin_dir")" "bin"
+}
+
+list_dependencies() {
+  # Las dependencias que Odín puede instalar (python/java/maven/...).
+  info "Dependencias de Odín (ODIN_HOME=$ODIN_HOME, v$ODIN_VERSION)"
+  local cap ver path state who installed
+  for cap in $KNOWN_CAPS; do
+    ver="$(cap_version "$cap")"
+    path="$(cap_path "$cap")"
+    if [ -f "$(reg_file "$cap")" ]; then
+      state="$(reg_get_field "$cap" version)"
+      who="$(reg_list_consumers "$cap" | tr '\n' ',' | sed 's/,$//')"
+      installed="instalado (registrado: ${state:-?}; consumidores: ${who:-ninguno})"
+    else
+      installed="no instalado"
+    fi
+    printf '  - %-16s version=%-12s path=%-55s %s\n' "$cap" "${ver}" "$path" "$installed"
+  done
+  if [ -f "$TOOLCHAIN_LOCAL_FILE" ]; then
+    info "Pin local activo: $TOOLCHAIN_LOCAL_FILE"
+  fi
+}
+
+# Compat: el nombre viejo apuntaba a dependencias.
+list_services() { list_dependencies; }
+
+list_registered_services() {
+  # Los SERVICIOS del ecosistema (devtools) registrados como consumidores:
+  # horus-devtool, ares-devtool, cli, etc., cada uno con las dependencias y
+  # versiones a las que quedó registrado.
+  info "Servicios registrados en Odín (ODIN_HOME=$ODIN_HOME, v$ODIN_VERSION)"
+  local f cap svc ver
+  local -a names=()
+  for f in "$STATE_DIR"/*.state; do
+    [ -f "$f" ] || continue
+    cap="$(basename "$f" .state)"
+    while IFS= read -r svc; do
+      [ -n "$svc" ] || continue
+      case " ${names[*]} " in *" ${svc} "*) ;; *) names+=("$svc") ;; esac
+    done < <(reg_list_consumers "$cap")
+  done
+  if [ "${#names[@]}" -eq 0 ]; then
+    echo "  (sin servicios registrados todavía)"
+    return 0
+  fi
+  local s deps d dv
+  for s in "${names[@]}"; do
+    deps=""
+    for f in "$STATE_DIR"/*.state; do
+      [ -f "$f" ] || continue
+      d="$(basename "$f" .state)"
+      if reg_list_consumers "$d" | grep -qFx "$s"; then
+        dv="$(reg_consumer_version "$d" "$s")"
+        if [ -n "$deps" ]; then deps="${deps}, "; fi
+        if [ -n "$dv" ]; then deps="${deps}${d}@${dv}"; else deps="${deps}${d}"; fi
+      fi
+    done
+    printf '  - %-16s %s\n' "$s" "${deps:-sin dependencias}"
+  done
+}

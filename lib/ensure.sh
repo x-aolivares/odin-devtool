@@ -1,0 +1,22 @@
+# --- Ensure (modular, per-dep) --------------------------------------------
+ensure_one() {
+  local cap="$1" service="$2"
+  local version path
+  version="$(cap_version "$cap")"
+  path="$(cap_path "$cap")"
+
+  info "[$cap] asegurando (version objetivo: $version) para servicio '$service' ..."
+  if cap_ensure "$cap"; then
+    # upsert consumer only on success
+    if reg_add_consumer "$cap" "$service" "$version" "$path"; then
+      success "[$cap] OK (registrado: $service)"
+      return 0
+    else
+      error "[$cap] instalado pero falló el registro de consumidor"
+      return 1
+    fi
+  else
+    error "[$cap] FALLÓ (servicio '$service' NO registrado para esta capacidad)"
+    return 1
+  fi
+}
