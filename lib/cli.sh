@@ -58,7 +58,10 @@ Opciones:
                        nadie, borra la instalación. Con otros consumidores
                        vivos, conserva (salvo --force). 'odin uninstall odin
                        [--purge]' desinstala el propio Odín.
-  --force              (uninstall) Borra aun si otros consumidores la usan
+  --force, -f          (uninstall) Borra aun si otros consumidores la usan:
+                         odin uninstall -f python
+                         odin uninstall --dependencies -f python,java
+                         odin uninstall --services -f horus-devtool
   --purge              (uninstall odin) Borra también tools/ y state/
   --list               Muestra el estado de lo instalado (alias de --dependencies
                        filtrado a lo registrado; salida pensada para scripts)
