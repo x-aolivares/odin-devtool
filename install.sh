@@ -62,7 +62,7 @@ mkdir -p "$TOOLS_DIR" "$STATE_DIR" "$LOG_DIR" "$ODIN_HOME/bin"
 # one-liner (`bash <(curl …)`), no hay repo local: cada módulo se baja desde
 # la misma base remota que el propio install.sh. En ambos casos el resultado
 # es idéntico; si un módulo no se puede cargar, se aborta — nunca a medias.
-ODIN_MODULES="lib/common.sh lib/toolchain.sh lib/path.sh lib/registry.sh lib/caps/python.sh lib/caps/node.sh lib/caps/java.sh lib/caps/maven.sh lib/caps/awscli.sh lib/caps/session-manager.sh lib/caps/kafka.sh lib/dispatch.sh lib/ensure.sh lib/release.sh lib/report.sh lib/cli.sh"
+ODIN_MODULES="lib/common.sh lib/toolchain.sh lib/path.sh lib/registry.sh lib/caps/python.sh lib/caps/node.sh lib/caps/java.sh lib/caps/maven.sh lib/caps/awscli.sh lib/caps/session-manager.sh lib/caps/kafka.sh lib/dispatch.sh lib/ensure.sh lib/release.sh lib/uninstall.sh lib/report.sh lib/cli.sh"
 
 odin_load_modules() {
   local src_dir="" mod base
@@ -108,11 +108,38 @@ LIST=0
 SHOW_SERVICES=0
 SHOW_DEPENDENCIES=0
 SHOW_VERSION=0
+DO_UNINSTALL=0
+UNINSTALL_ALL=0
+UNINSTALL_PURGE=0
+UNINSTALL_TARGET=""
+UNINSTALL_FORCE=0
 declare -a NEEDS=()
 declare -a NEED_VERSIONS=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    uninstall|remove)
+      DO_UNINSTALL=1
+      shift
+      # Consume flags y el argumento de destino de esta misma línea.
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          odin|Odin|ODIN) UNINSTALL_TARGET="odin"; shift ;;
+          --all) UNINSTALL_ALL=1; shift ;;
+          --purge) UNINSTALL_PURGE=1; shift ;;
+          --force|-f) UNINSTALL_FORCE=1; shift ;;
+          --) shift; break ;;
+          -*) error "Flag desconocida para uninstall: $1"; usage; exit 2 ;;
+          *)
+            if [ -n "$UNINSTALL_TARGET" ]; then
+              UNINSTALL_TARGET="${UNINSTALL_TARGET},$1"
+            else
+              UNINSTALL_TARGET="$1"
+            fi
+            shift ;;
+        esac
+      done
+      break ;;
     install)
       # Forma corta declarativa: odin install python:3.15.3[,awscli:1.48.15]
       # Los tokens que siguen se parsean abajo como dependencias sueltas.
@@ -134,6 +161,8 @@ while [ $# -gt 0 ]; do
       done
       shift ;;
     --release) RELEASE=1; shift ;;
+    --force|-f) UNINSTALL_FORCE=1; shift ;;
+    --purge) UNINSTALL_PURGE=1; shift ;;
     --list) LIST=1; shift ;;
     --dependencies) SHOW_DEPENDENCIES=1; shift ;;
     --services) SHOW_SERVICES=1; shift ;;
@@ -171,6 +200,7 @@ maybe_reload_shell() {
   echo "  odin --version            # verificar el comando"
   echo "  odin --dependencies       # ver qué puede instalar Odín"
   echo "  odin --services           # ver los devtools registrados"
+  echo "  odin uninstall <dep>      # quitar una dependencia instalada a mano"
 }
 
 install_standalone() {
@@ -195,12 +225,32 @@ main() {
   info "Tools: $TOOLS_DIR"
   echo
 
+  # `odin uninstall …`: desinstala dependencias a mano o el propio Odín.
+  # Va antes del gate standalone para que el one-liner pelado no lo capture.
+  if [ "$DO_UNINSTALL" -eq 1 ]; then
+    if [ "$UNINSTALL_TARGET" = "odin" ]; then
+      uninstall_odin_itself "$UNINSTALL_PURGE"
+      exit $?
+    fi
+    if [ "$UNINSTALL_ALL" -eq 1 ]; then
+      uninstall_deps_for_user ""
+      exit $?
+    fi
+    if [ -z "$UNINSTALL_TARGET" ]; then
+      error "Uso: odin uninstall <dependencia>[,<dependencia>...] | --all | odin [--purge]"
+      usage
+      exit 2
+    fi
+    uninstall_deps_for_user "$UNINSTALL_TARGET"
+    exit $?
+  fi
+
   # Sin argumentos (one-liner pelado): solo el comando `odin`.
   # No confunde con Horus/Ares: ellos siempre pasan --service/--need/--release
   # y nunca llegan acá.
   if [ -z "$SERVICE" ] && [ "$RELEASE" -eq 0 ] && [ "$LIST" -eq 0 ] \
     && [ "$SHOW_SERVICES" -eq 0 ] && [ "$SHOW_DEPENDENCIES" -eq 0 ] \
-    && [ "$SHOW_VERSION" -eq 0 ] \
+    && [ "$SHOW_VERSION" -eq 0 ] && [ "$DO_UNINSTALL" -eq 0 ] \
     && [ "${#NEEDS[@]}" -eq 0 ]; then
     install_standalone
     exit 0

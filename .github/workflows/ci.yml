@@ -17,6 +17,7 @@ jobs:
       - name: bash syntax
         run: |
           bash -n install.sh
+          bash -n uninstall.sh
           for f in lib/*.sh lib/caps/*.sh; do bash -n "$f" || exit 1; done
       - name: smoke help/list
         run: |
@@ -25,3 +26,4 @@ jobs:
           bash install.sh --version
           bash install.sh --dependencies
           bash install.sh --services
+          bash uninstall.sh --help 2>/dev/null || true
