@@ -8,6 +8,9 @@ Uso:
        (no instala Python/Java/etc.: eso es install, vía Horus/Ares o a mano)
   odin install python:3.15.3
   odin install python:3.15.3,awscli:1.48.15
+  odin uninstall python
+  odin uninstall --all
+  odin uninstall odin [--purge]
   odin --dependencies
   odin --services
   install.sh --service <name> --need python,node,npm,...        (Horus/Ares)
@@ -34,6 +37,16 @@ Opciones:
                        instala esa versión y la deja pineada en
                        ~/.odin/toolchain.local.env (sin tocar el repo).
   --release            Desregistra el servicio y hace GC de deps sin consumidores
+  uninstall [deps]     Desinstala dependencias instaladas a mano (consumidor 'user'):
+                         odin uninstall python
+                         odin uninstall python,java
+                         odin uninstall --all
+                       Libera solo a 'user'; si no queda nadie, borra la
+                       instalación. Con otros consumidores vivos, conserva
+                       (salvo --force). 'odin uninstall odin [--purge]'
+                       desinstala el propio Odín.
+  --force              (uninstall) Borra aun si otros consumidores la usan
+  --purge              (uninstall odin) Borra también tools/ y state/
   --list               Muestra el estado de lo instalado (alias de --dependencies
                        filtrado a lo registrado; salida pensada para scripts)
   --version            Imprime la versión de Odín

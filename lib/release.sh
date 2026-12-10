@@ -26,6 +26,7 @@ release_service() {
         info "[$cap] sin consumidores -> eliminando $path"
         if rm -rf "$path"; then
           rm -f "$f"
+          clear_local_pin "$cap"
           removed+=("$cap")
           success "[$cap] eliminado"
         else
@@ -34,6 +35,7 @@ release_service() {
         fi
       else
         rm -f "$f"
+        clear_local_pin "$cap"
         removed+=("$cap")
       fi
     else

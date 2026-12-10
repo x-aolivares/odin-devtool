@@ -25,12 +25,31 @@ bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/
 
 ## Desinstalación
 
-No hay un "uninstall" global: Odin libera por consumidor. Al desregistrar un servicio, las dependencias que ya nadie más usa se eliminan (GC); las que otro devtool sigue usando quedan intactas:
+Odin libera por consumidor: al desregistrar un servicio, las dependencias que ya nadie más usa se eliminan (GC); las que otro devtool sigue usando quedan intactas:
 
 ```bash
 bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) \
   --service horus-devtool --release
 ```
+
+Para lo instalado **a mano** (`odin install …`, consumidor `user`):
+
+```bash
+odin uninstall python            # una dependencia (solo libera a 'user')
+odin uninstall python,java       # varias
+odin uninstall --all             # todo lo registrado solo por 'user'
+```
+
+Si quedan otros consumidores (Horus/Ares), la dependencia se conserva y avisa; `odin uninstall <dep> --force` la borra igual.
+
+Para desinstalar **el propio Odín** (comando + estado), igual que Horus/Ares:
+
+```bash
+bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/uninstall.sh)
+```
+
+- Desde fuera del repo, elimina también el clon; dentro del repo, no toca el código fuente.
+- Sin `--purge` conserva `~/.odin/tools` y `state/` (liberalos primero con `odin uninstall …`). Con `--purge` los elimina también.
 
 ## Qué hace
 
@@ -60,6 +79,10 @@ Odín garantiza las capacidades pedidas con `--need`, en las versiones de `toolc
 # Forma corta (humana): instalar dependencias declaradas, sin --service/--need
 odin install python:3.15.3
 odin install python:3.15.3,awscli:1.48.15
+
+# Desinstalar dependencias instaladas a mano (consumidor 'user')
+odin uninstall python
+odin uninstall --all
 
 # Asegurar dependencias para un consumidor (forma que usan Horus/Ares)
 bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) \
@@ -108,7 +131,7 @@ lib/
     python.sh  node.sh (incluye npm+angular)  java.sh  maven.sh
     awscli.sh  session-manager.sh  kafka.sh
   dispatch.sh            # cap_norm / cap_version / cap_path / cap_ensure
-  ensure.sh  release.sh  report.sh   # asegurar, liberar+GC, listar
+  ensure.sh  release.sh  uninstall.sh  report.sh   # asegurar, liberar+GC, desinstalar, listar
   cli.sh                 # usage, --version/--dependencies/--services, standalone
 ```
 
