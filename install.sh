@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 # Odin - shared devtool bootstrap/runtime manager (source of truth)
 # Usage:
+#   bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh)
+#     └─ sin argumentos: instala el comando `odin` y lo deja listo en la terminal
 #   install.sh --service <name> --need python,node,...
 #   install.sh --service <name> --need python:3.14.10,java:26
 #   install.sh --service <name> --release
 #   install.sh --list
 #   install.sh --services
 #   install.sh --version
+#
+# Variables opcionales:
+#   ODIN_NO_RELOAD=1   no abrir una shell interactiva nueva tras instalar el
+#                      comando `odin` (modo standalone)
 set -uo pipefail
 
 ODIN_VERSION="0.1.0"
@@ -205,7 +211,7 @@ persist_path() {
 
 download() {
   local url="$1" out="$2"
-  if command -v curl >/dev/null 2>&1; then curl -fL --retry 3 --retry-delay 1 -o "$out" "$url"
+  if command -v curl >/dev/null 2>&1; then curl -fsSL --ssl-no-revoke --retry 3 --retry-delay 1 -o "$out" "$url"
   elif command -v wget >/dev/null 2>&1; then wget -O "$out" "$url"
   else die "No hay curl ni wget para descargar: $url"; fi
 }
@@ -933,6 +939,9 @@ usage() {
 Odin - shared devtool bootstrap/runtime manager (v$ODIN_VERSION)
 
 Uso:
+  bash <(curl -fsSL --ssl-no-revoke <url>/install.sh)
+    └─ sin argumentos: instala el comando 'odin' y lo deja listo en la terminal
+       (no instala Python/Java/etc.: eso es --need, vía Horus/Ares o a mano)
   install.sh --service <name> --need python,node,npm,...
   install.sh --service <name> --need python:3.14.10,java:26
   install.sh --service <name> --release
@@ -954,6 +963,9 @@ Opciones:
   --version            Imprime la versión de Odín
   install              Subcomando alias del modo --need (para 'odin install …')
   -h, --help           Ayuda
+
+Entorno:
+  ODIN_NO_RELOAD=1     En modo standalone, no abrir una shell nueva al final
 
 Capacidades: $KNOWN_CAPS
 
@@ -1048,11 +1060,53 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+maybe_reload_shell() {
+  # Dejar el PATH recién persistido activo en ESTA terminal sin pedirle al
+  # usuario un `source ~/.bashrc` a mano. Solo en corrida interactiva
+  # standalone (stdin+stdout TTY); nunca vía `curl | bash` (stdin es pipe)
+  # ni cuando lo invoca Horus/Ares como proceso hijo (--need/--release).
+  if [ -t 0 ] && [ -t 1 ] && [ -z "${ODIN_NO_RELOAD:-}" ]; then
+    info "Abriendo una nueva shell con 'odin' listo..."
+    exec "${SHELL:-bash}" -i
+  fi
+  echo
+  echo "Siguientes pasos:"
+  echo "  source ~/.bashrc          # cargar el PATH de Odin en esta terminal"
+  echo "  odin --version            # verificar el comando"
+  echo "  odin --services           # ver qué puede instalar Odín"
+}
+
+install_standalone() {
+  # Modo sin argumentos: solo disponibiliza el comando `odin`. No instala
+  # ningún runtime (eso es --need, vía Horus/Ares o directamente).
+  info "Instalando el comando 'odin'..."
+  ensure_odin_wrapper
+  hash -r 2>/dev/null || true
+  if command -v odin >/dev/null 2>&1; then
+    success "odin listo: $(command -v odin)"
+  else
+    warn "El wrapper quedó en $ODIN_HOME/bin/odin; se activa con la shell nueva (abajo)."
+  fi
+  echo
+  success "Odin (comando) instalado. Los runtimes se instalan con: odin install --need <caps>"
+  maybe_reload_shell
+}
+
 main() {
   printf '\n%s=== Odin bootstrap (%s/%s) ===%s\n\n' "$C_CYAN" "$PLATFORM" "$ARCH_NORM" "$C_RESET"
   info "ODIN_HOME: $ODIN_HOME"
   info "Tools: $TOOLS_DIR"
   echo
+
+  # Sin argumentos (one-liner pelado): solo el comando `odin`.
+  # No confunde con Horus/Ares: ellos siempre pasan --service/--need/--release
+  # y nunca llegan acá.
+  if [ -z "$SERVICE" ] && [ "$RELEASE" -eq 0 ] && [ "$LIST" -eq 0 ] \
+    && [ "$SHOW_SERVICES" -eq 0 ] && [ "$SHOW_VERSION" -eq 0 ] \
+    && [ "${#NEEDS[@]}" -eq 0 ]; then
+    install_standalone
+    exit 0
+  fi
 
   if [ "$SHOW_VERSION" -eq 1 ]; then
     print_version

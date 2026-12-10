@@ -4,23 +4,31 @@ Bootstrap/runtime manager compartido (source of truth) para herramientas del eco
 
 ## Instalación (bootstrap)
 
-Odin no se instala a sí mismo: es un script que se ejecuta cuando un devtool lo necesita (`install.sh` de Horus/Ares lo descarga desde `master`). Requiere **Git** y, en Windows, **Git Bash** (o MSYS2/UCRT64). Todo se instala a nivel usuario (sin admin), estandarizado bajo `~/.odin/tools`:
+Para tener el comando `odin` en la terminal (sin instalar ningún runtime), alcanza con ejecutar el script pelado:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) \
+bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh)
+```
+
+Eso genera `~/.odin/bin/odin`, lo deja en el PATH y abre una shell nueva ya lista para `odin --version`, `odin --services` y `odin install …` — sin `source ~/.bashrc` manual ni clonar el repo. (Con `ODIN_NO_RELOAD=1` no abre la shell nueva.)
+
+Los runtimes se instalan aparte, con `--need` (lo hacen Horus/Ares al instalarse, o a mano):
+
+```bash
+bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) \
   --service horus-devtool \
   --need python,node,npm,angular,java,maven,awscli,session-manager,kafka
 ```
 
 - El primer bloque asegura las dependencias pedidas para el servicio consumidor (idempotente).
-- `curl ... | bash` también funciona para ejecutar el script, pero el PATH que Odin persiste en `~/.bashrc` aplica recién al abrir una shell nueva (o con `source ~/.bashrc`).
+- `curl ... | bash` (pipe) también funciona para ejecutar el script, pero no puede recargar la shell actual: en ese caso hacé `source ~/.bashrc` (o usá la forma `<(...)`, que sí habilita el comando en la terminal).
 
 ## Desinstalación
 
 No hay un "uninstall" global: Odin libera por consumidor. Al desregistrar un servicio, las dependencias que ya nadie más usa se eliminan (GC); las que otro devtool sigue usando quedan intactas:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) \
+bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) \
   --service horus-devtool --release
 ```
 
@@ -50,20 +58,20 @@ Odín garantiza las capacidades pedidas con `--need`, en las versiones de `toolc
 
 ```bash
 # Asegurar dependencias para un consumidor
-bash <(curl -fsSL https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) \
+bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) \
   --service horus-devtool \
   --need python,node,npm,angular,java,maven,awscli,session-manager,kafka
 
 # Desregistrar consumidor (GC elimina deps sin consumidores)
-bash <(curl -fsSL https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) \
+bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) \
   --service horus-devtool --release
 
 # Ver estado (solo lo instalado) / ver el catálogo completo
-bash <(curl -fsSL https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) --list
-bash <(curl -fsSL https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) --services
+bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) --list
+bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) --services
 
 # Versión de Odín
-bash <(curl -fsSL https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) --version
+bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh) --version
 ```
 
 ### Versiones por argumento
