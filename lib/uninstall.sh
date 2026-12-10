@@ -53,21 +53,26 @@ remove_dependency_install() {
 }
 
 # Libera a 'user' de UNA dependencia y hace GC si queda sola.
-# Retorna 0 si quedó desinstalada o ya no estaba; 1 si sigue viva por otros.
+# Retorna: 0 = desinstalada de verdad;
+#          1 = sigue viva (otros consumidores, o 'user' no era consumidor);
+#          2 = no estaba registrada (nada que hacer, no cuenta como desinstalada).
+# Nunca reporta "desinstalada" si no se borró nada.
 uninstall_dependency_for_user() {
   # $1 = cap normalizada
   local cap="$1"
   local f; f="$(reg_file "$cap")"
   if [ ! -f "$f" ]; then
     info "[$cap] no está registrado en Odín (nada que desinstalar)"
-    return 0
+    return 2
   fi
-  if ! reg_list_consumers "$cap" | grep -qFx "user"; then
+  local was_user=0
+  if reg_list_consumers "$cap" | grep -qFx "user"; then
+    was_user=1
+    reg_remove_consumer "$cap" "user"
+    info "[$cap] consumidor 'user' desregistrado"
+  else
     info "[$cap] 'user' no es consumidor (consumidores: $(reg_list_consumers "$cap" | tr '\n' ',' | sed 's/,$//'))"
-    return 0
   fi
-  reg_remove_consumer "$cap" "user"
-  info "[$cap] consumidor 'user' desregistrado"
   local remaining; remaining="$(reg_list_consumers "$cap" | grep -c . 2>/dev/null || true)"
   remaining="${remaining:-0}"
   if [ "$remaining" -eq 0 ]; then
@@ -82,7 +87,11 @@ uninstall_dependency_for_user() {
     return 0
   fi
   local who; who="$(reg_list_consumers "$cap" | tr '\n' ',' | sed 's/,$//')"
-  warn "[$cap] se conserva: todavía lo usan: $who  (si querés forzarlo: odin uninstall $cap --force)"
+  if [ "$was_user" -eq 1 ]; then
+    warn "[$cap] se conserva: todavía lo usan: $who  (si querés forzarlo: odin uninstall $cap --force)"
+  else
+    warn "[$cap] se conserva: 'user' no era consumidor y la usan: $who  (forzar con: odin uninstall $cap --force)"
+  fi
   return 1
 }
 
@@ -110,7 +119,9 @@ uninstall_deps_for_user() {
       targets+=("$c")
     done
   else
-    # --all: todas las que tienen a 'user' registrado.
+    # --all: todas las que tienen a 'user' registrado (incl. el legado 'cli',
+    # que reg_list_consumers ya expone como 'user'). No fuerza: si quedan
+    # otros consumidores, cada una se conserva con aviso.
     local f cap
     for f in "$STATE_DIR"/*.state; do
       [ -f "$f" ] || continue
@@ -125,11 +136,17 @@ uninstall_deps_for_user() {
     info "Sin dependencias registradas para 'user' (nada que desinstalar)"
     return 0
   fi
-  local -a done_list=() kept_list=() failed_list=()
-  local c
+  # Con --force explícito y destino concreto, aunque 'user' no sea
+  # consumidor se borra igual (el guardián es el flag, no el registro). Ya
+  # está cubierto por uninstall_dependency_for_user (remaining>0 + force).
+  local -a done_list=() kept_list=() untouched_list=()
+  local c rc
   for c in "${targets[@]}"; do
-    if uninstall_dependency_for_user "$c"; then
+    uninstall_dependency_for_user "$c"; rc=$?
+    if [ "$rc" -eq 0 ]; then
       done_list+=("$c")
+    elif [ "$rc" -eq 2 ]; then
+      untouched_list+=("$c")
     else
       kept_list+=("$c")
     fi
@@ -138,6 +155,7 @@ uninstall_deps_for_user() {
   info "Resumen uninstall (user):"
   echo "  desinstaladas: ${done_list[*]:-ninguna}"
   echo "  conservadas (otros consumidores): ${kept_list[*]:-ninguna}"
+  echo "  sin cambios (no registradas): ${untouched_list[*]:-ninguno}"
   [ "${#kept_list[@]}" -eq 0 ]
 }
 

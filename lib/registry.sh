@@ -9,9 +9,11 @@ reg_get_field() {
 
 reg_list_consumers() {
   # Solo nombres (compat con .state viejos: `consumer=<svc>`).
+  # El consumidor manual histórico 'cli' se expone como 'user' (nombre
+  # vigente): instalaciones viejas a mano siguen contando como del usuario.
   local cap="$1" f; f="$(reg_file "$cap")"
   [ -f "$f" ] || return 0
-  grep -E '^consumer=' "$f" 2>/dev/null | cut -d= -f2- | sed 's/@[^@]*$//' || true
+  grep -E '^consumer=' "$f" 2>/dev/null | cut -d= -f2- | sed 's/@[^@]*$//; s/^cli$/user/' || true
 }
 
 reg_list_consumer_versions() {
@@ -23,11 +25,52 @@ reg_list_consumer_versions() {
 
 reg_consumer_version() {
   # $1=cap $2=svc -> versión con la que quedó registrado (o vacío).
+  # 'user' también resuelve el registro legado 'cli'.
   local cap="$1" svc="$2" f line
   f="$(reg_file "$cap")"
   [ -f "$f" ] || return 0
   line="$(grep -E "^consumer=${svc}@" "$f" 2>/dev/null | tail -n 1 || true)"
+  if [ -z "$line" ] && [ "$svc" = "user" ]; then
+    line="$(grep -E "^consumer=cli@" "$f" 2>/dev/null | tail -n 1 || true)"
+  fi
   [ -n "$line" ] && printf '%s' "${line##*@}" || true
+}
+
+reg_migrate_legacy_user() {
+  # Reescribe los .state viejos: consumer=cli[@versión] -> consumer=user...
+  # Idempotente; solo toca archivos que realmente tienen 'cli'.
+  local f cap ver path line
+  for f in "$STATE_DIR"/*.state; do
+    [ -f "$f" ] || continue
+    grep -qE '^consumer=cli(@|$)' "$f" || continue
+    cap="$(basename "$f" .state)"
+    ver="$(reg_get_field "$cap" version)"
+    path="$(reg_get_field "$cap" path)"
+    local -a keep=()
+    while IFS= read -r line; do
+      [ -n "$line" ] || continue
+      case "$line" in
+        consumer=cli@*) keep+=("user@${line#consumer=cli@}") ;;
+        consumer=cli) keep+=("user") ;;
+        consumer=*) keep+=("${line#consumer=}") ;;
+      esac
+    done < <(grep -E '^consumer=' "$f" 2>/dev/null || true)
+    # Si ya existía 'user', quedarse con la entrada user existente y no duplicar.
+    local -a dedup=() e n
+    for e in "${keep[@]+"${keep[@]}"}"; do
+      n="${e%%@*}"
+      local dup=0 d
+      for d in "${dedup[@]+"${dedup[@]}"}"; do
+        if [ "${d%%@*}" = "$n" ]; then
+          # Si la existente no tiene versión y esta sí, reemplazar.
+          case "$d" in *@*) ;; *) case "$e" in *@*) dedup=("${e}") ;; esac ;; esac
+          dup=1
+        fi
+      done
+      [ "$dup" -eq 0 ] && dedup+=("$e")
+    done
+    reg_write "$cap" "$ver" "$path" ${dedup[@]+"${dedup[@]}"}
+  done
 }
 
 reg_write() {
@@ -77,15 +120,21 @@ reg_add_consumer() {
 reg_remove_consumer() {
   local cap="$1" svc="$2" f; f="$(reg_file "$cap")"
   [ -f "$f" ] || return 0
+  # Al quitar 'user' también sale su etiqueta legada 'cli' si quedó suelta.
+  local -a targets=("$svc")
+  [ "$svc" = "user" ] && targets+=("cli")
   local version path
   version="$(reg_get_field "$cap" version)"
   path="$(reg_get_field "$cap" path)"
   local -a keep=()
-  local c name cv
+  local c name cv skip
   while IFS= read -r c; do
     [ -n "$c" ] || continue
     name="${c%%@*}"
-    [ "$name" = "$svc" ] && continue
+    skip=0
+    local t
+    for t in "${targets[@]}"; do [ "$name" = "$t" ] && skip=1; done
+    [ "$skip" -eq 1 ] && continue
     cv="$(reg_consumer_version "$cap" "$name")"
     if [ -n "$cv" ]; then keep+=("${name}@${cv}"); else keep+=("$name"); fi
   done < <(reg_list_consumers "$cap")

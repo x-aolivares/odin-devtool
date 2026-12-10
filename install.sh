@@ -113,6 +113,9 @@ odin_load_modules() {
 
 odin_load_modules
 
+# Migra el consumidor legado 'cli' (instalaciones manuales viejas) a 'user'.
+reg_migrate_legacy_user
+
 # --- Args / main ----------------------------------------------------------
 SERVICE=""
 RELEASE=0
