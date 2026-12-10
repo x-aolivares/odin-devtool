@@ -4,7 +4,6 @@ on:
   pull_request:
     branches:
       - master
-      - development
       - 'release/**'
 
 jobs:
@@ -20,7 +19,7 @@ jobs:
           PATRON_RELEASE='^release/[A-Z]{2,8}-20[0-9]{2}(0[1-9]|1[0-2])$'
           PATRON_FEATURE='^feature/.+$'
 
-          if [[ "$RAMA_DESTINO" == "master" || "$RAMA_DESTINO" == "development" ]]; then
+          if [[ "$RAMA_DESTINO" == "master" ]]; then
             if [[ ! "$RAMA_ORIGEN" =~ $PATRON_RELEASE ]]; then
               echo "Solo ramas release/SIGLAS-AAAAMM pueden ir a $RAMA_DESTINO (origen: $RAMA_ORIGEN)"
               exit 1
