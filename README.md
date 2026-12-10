@@ -84,6 +84,13 @@ Alias: `mvn` → `maven`, `nodejs` → `node`, `aws`/`aws-cli` → `awscli`, `ss
 
 Las versiones objetivo viven en `toolchain.env` (source of truth). Se pueden sobrescribir por variable de entorno sin tocar el archivo: `ODIN_PYTHON_VERSION`, `ODIN_NODE_VERSION`, `ODIN_NPM_VERSION`, `ODIN_ANGULAR_CLI_VERSION`, `ODIN_JAVA_VERSION`, `ODIN_MAVEN_VERSION`, `ODIN_KAFKA_VERSION`, `ODIN_SCALA_VERSION`, `ODIN_KAFDROP_VERSION`.
 
+## Flujo de ramas
+
+Sin rama `development` (eliminada): todo nace de `master`. `release/<CODIGO>` y
+`feature/<CODIGO>-<descripcion>` nacen de `master`; el PR de una feature va a
+**su** release y el de la release solo a `master` (merge commit). Lo valida
+`.github/workflows/validation-for-the-branch-workflow.yml`.
+
 ## Estado
 
 - `~/.odin/tools/` binarios/runtime compartidos
