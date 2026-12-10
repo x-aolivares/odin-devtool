@@ -20,7 +20,7 @@ Opciones:
   install [deps]       Instala dependencias declaradas (forma corta para humanos):
                          odin install python:3.15.3
                          odin install python:3.15.3,awscli:1.48.15
-                       Sin --service, el consumidor queda registrado como 'cli'.
+                       Sin --service, el consumidor queda registrado como 'user'.
                        Acepta también las formas largas (--service/--need).
   --dependencies       Lista las dependencias que Odín puede instalar:
                        versión objetivo resuelta, destino, estado/consumidores.
@@ -28,7 +28,7 @@ Opciones:
                        (horus-devtool, ares-devtool, cli, …) y con qué
                        versión quedaron registrados por dependencia.
   --service <name>     Nombre del consumidor/servicio (ej: horus-devtool,
-                       ares-devtool). En 'odin install' es opcional ('cli').
+                       ares-devtool). En 'odin install' es opcional ('user').
   --need <caps>        Dependencias separadas por coma (o repetir flag).
                        Forma 'dep:versión' (ej: python:3.14.10, java:26):
                        instala esa versión y la deja pineada en

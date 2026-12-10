@@ -226,11 +226,12 @@ main() {
     exit 0
   fi
 
-  # En modo CLI (`odin install …`) el consumidor default es 'cli'.
+  # En modo CLI (`odin install …`) el consumidor default es 'user'
+  # (lo instalás vos, a mano; no es un devtool del ecosistema).
   if [ -z "$SERVICE" ] && [ "${#NEEDS[@]}" -gt 0 ]; then
     # Solo si la corrida parece interactiva/CLI: se distingue por tener
     # NEEDS sin --service explícito. Horus/Ares siempre pasan --service.
-    SERVICE="cli"
+    SERVICE="user"
   fi
   [ -n "$SERVICE" ] || { error "--service es obligatorio"; usage; exit 2; }
 

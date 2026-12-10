@@ -89,9 +89,9 @@ bash install.sh --service horus-devtool --need python:3.14.10,java:26,maven:3.9.
 
 La versión pedida se aplica a esa corrida y queda **pineada en `~/.odin/toolchain.local.env`** (fuera del repo), para que las corridas siguientes —de cualquier consumidor— la respeten en vez de pisarla con la del toolchain. Precedencia de versión objetivo: `capacidad:versión` > variable `ODIN_<CAP>_VERSION` > pin local > `toolchain.env` del repo. El `toolchain.env` de `master` nunca se modifica desde la CLI.
 
-El binario `odin` se genera en `~/.odin/bin` (y queda en el PATH persistido) la primera vez que corre cualquier comando: ejecuta siempre el `install.sh` de `master`. Con él, `odin install python:3.14.10`, `odin --dependencies`, `odin --services` y `odin --version` funcionan sin clonar el repo (sin `--service`, el consumidor es `cli`).
+El binario `odin` se genera en `~/.odin/bin` (y queda en el PATH persistido) la primera vez que corre cualquier comando: ejecuta siempre el `install.sh` de `master`. Con él, `odin install python:3.14.10`, `odin --dependencies`, `odin --services` y `odin --version` funcionan sin clonar el repo (sin `--service`, el consumidor es `user`).
 
-Terminología: **servicio** = devtool consumidora registrada (Horus, Ares, `cli`…); **dependencia** = lo que Odín instala (Python, Java, Maven…). `odin --services` lista los servicios con su versión registrada por dependencia; `odin --dependencies` lista el catálogo de dependencias.
+Terminología: **servicio** = consumidora registrada (Horus, Ares, o `user` cuando instalás a mano desde la terminal); **dependencia** = lo que Odín instala (Python, Java, Maven…). `odin --services` lista los servicios con su versión registrada por dependencia; `odin --dependencies` lista el catálogo de dependencias.
 
 ## Estructura del código
 
