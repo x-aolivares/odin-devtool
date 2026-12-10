@@ -15,10 +15,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: bash syntax
-        run: bash -n install.sh
+        run: |
+          bash -n install.sh
+          for f in lib/*.sh lib/caps/*.sh; do bash -n "$f" || exit 1; done
       - name: smoke help/list
         run: |
           bash install.sh --help
           bash install.sh --list
           bash install.sh --version
+          bash install.sh --dependencies
           bash install.sh --services
