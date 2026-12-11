@@ -61,16 +61,18 @@ resolve_repo() {
     RUNNING_FROM_REPO=1
     return
   fi
-  if [ -d "$INSTALL_DIR/.git" ] && [ -f "$INSTALL_DIR/toolchain.env" ]; then
-    REPO_DIR="$INSTALL_DIR"
-    RUNNING_FROM_REPO=0
-    return
-  fi
-  if [ -d "$LEGACY_INSTALL_DIR/.git" ] && [ -f "$LEGACY_INSTALL_DIR/toolchain.env" ]; then
-    REPO_DIR="$LEGACY_INSTALL_DIR"
-    RUNNING_FROM_REPO=0
-    return
-  fi
+  # Fuera del repo: buscar el clon en $INSTALL_DIR, en el legacy, en el padre
+  # del CWD (p. ej. correr desde ~ con el clon en ~/tools u otro padre) y en
+  # las raíces legadas conocidas de Windows. Solo se acepta si es ESTE repo
+  # (toolchain.env + remoto odin-devtool) para no borrar carpetas ajenas.
+  local cand
+  for cand in "$INSTALL_DIR" "$LEGACY_INSTALL_DIR" "$(dirname "$PWD")/odin-devtool" "/c/Development/tools/odin-devtool" "/c/Development/odin-devtool"; do
+    if [ -d "$cand/.git" ] && [ -f "$cand/toolchain.env" ] && { git -C "$cand" remote get-url origin 2>/dev/null | grep -q 'odin-devtool'; }; then
+      REPO_DIR="$cand"
+      RUNNING_FROM_REPO=0
+      return
+    fi
+  done
   REPO_DIR=""
   RUNNING_FROM_REPO=0
 }
