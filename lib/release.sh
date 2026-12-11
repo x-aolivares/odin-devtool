@@ -22,6 +22,8 @@ release_service() {
     count="$(reg_consumer_count "$cap")"
     if [ "${count:-0}" -eq 0 ]; then
       local path; path="$(reg_get_field "$cap" path)"
+      # Layout versionado: borrar la raíz completa (todas las versiones),
+      # nunca una carpeta <versión> suelta.
       if [ -n "$path" ] && [ -e "$path" ]; then
         info "[$cap] sin consumidores -> eliminando $path"
         if rm -rf "$path"; then

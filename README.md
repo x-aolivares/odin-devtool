@@ -80,6 +80,9 @@ Odín garantiza las capacidades pedidas con `--need`, en las versiones de `toolc
 odin install python:3.15.3
 odin install python:3.15.3,awscli:1.48.15
 
+# Cambiar la versión activa SIN descargar (reutiliza lo ya instalado)
+odin switch --dependencies python:3.14.3
+
 # Desinstalar dependencias instaladas a mano (consumidor 'user')
 odin uninstall python
 odin uninstall --all
@@ -113,6 +116,37 @@ bash install.sh --service horus-devtool --need python:3.14.10,java:26,maven:3.9.
 La versión pedida se aplica a esa corrida y queda **pineada en `~/.odin/toolchain.local.env`** (fuera del repo), para que las corridas siguientes —de cualquier consumidor— la respeten en vez de pisarla con la del toolchain. Precedencia de versión objetivo: `capacidad:versión` > variable `ODIN_<CAP>_VERSION` > pin local > `toolchain.env` del repo. El `toolchain.env` de `master` nunca se modifica desde la CLI.
 
 El binario `odin` se genera en `~/.odin/bin` (y queda en el PATH persistido) la primera vez que corre cualquier comando: ejecuta siempre el `install.sh` de `master`. Con él, `odin install python:3.14.10`, `odin --dependencies`, `odin --services` y `odin --version` funcionan sin clonar el repo (sin `--service`, el consumidor es `user`).
+
+### Versiones lado a lado y `switch`
+
+Cada dependencia con versión guarda sus instalaciones en `tools/<dep>/<versión>/`
+y un enlace estable `tools/<dep>/current` apunta a la activa. El estado vive en
+el `.state` de la dependencia (`active_version=` + una línea
+`installed_version=` por versión en disco; `consumer=` se conserva como estaba):
+
+```bash
+odin switch --dependencies python:3.14.3   # instantáneo, sin descargar
+odin switch --dependencies java:25,python:3.15.3
+```
+
+`switch` solo re-apunta `current`, actualiza `active_version=` y el pin local.
+Si esa versión nunca se instaló, falla indicando el `odin install` previo —
+nunca borra versiones. Hay **una** versión activa global por dependencia: la
+comparten Horus, Ares y los proyectos externos en el momento dado (los procesos
+ya abiertos siguen con el intérprete anterior hasta reiniciarlos).
+
+Layout:
+
+```
+~/.odin/tools/python/
+├── current -> 3.15.3
+├── 3.14.3/
+└── 3.15.3/
+```
+
+Al actualizar Odín sobre una instalación vieja (carpeta suelta, sin layout
+versionado), la migración mueve el contenido tal cual a `<su versión>/` y
+deja `current` apuntando ahí, sin descargar nada.
 
 Terminología: **servicio** = consumidora registrada (Horus, Ares, o `user` cuando instalás a mano desde la terminal); **dependencia** = lo que Odín instala (Python, Java, Maven…). `odin --services` lista los servicios con su versión registrada por dependencia; `odin --dependencies` lista el catálogo de dependencias.
 

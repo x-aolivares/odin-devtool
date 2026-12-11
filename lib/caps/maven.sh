@@ -22,7 +22,10 @@ maven_activate() {
 }
 
 ensure_maven() {
-  local dest; dest="$(cap_path_maven)"
+  local base; base="$(cap_path_maven)"
+  cap_migrate_legacy_layout maven ""
+  local dest; dest="$(cap_version_dir maven "$MAVEN_VERSION")"
+  local current_link; current_link="$(cap_current_link maven)"
   local bin_dir="$dest/bin"
 
   # Maven necesita un JDK: si esta shell no heredó JAVA_HOME, tomarlo del
@@ -39,11 +42,12 @@ ensure_maven() {
     local ver; ver="$(maven_ver "$managed_mvn")"
     # Igualdad exacta: un prefijo aceptaría otra versión (3.9.1 vs 3.9.16).
     if [ "$ver" = "$MAVEN_VERSION" ]; then
+      cap_mark_version_installed maven "$ver" 1
       success "Maven $ver ya instalado por Odin ($dest)"
       maven_activate
       return 0
     fi
-    info "Maven $ver difiere de $MAVEN_VERSION; se reinstala."
+    info "Maven $ver difiere de $MAVEN_VERSION; se instala la versión pedida."
   fi
 
   # Maven de sistema: se acepta solo si es exactamente la versión objetivo.
@@ -84,17 +88,20 @@ ensure_maven() {
 
   info "Extrayendo Maven en $dest ..."
   rm -rf "$dest" "$TOOLS_DIR/apache-maven-${MAVEN_VERSION}"
-  # Ruta relativa dentro del dir: en Windows/MSYS, un path con "C:/" hace que
-  # GNU tar lo interprete como host remoto (mismo cuidado que en Kafka).
-  if ! (cd "$TOOLS_DIR" && tar -xzf "$archive"); then
+  mkdir -p "$(dirname "$dest")"
+  # Extraer en el dir de versiones con ruta relativa: en Windows/MSYS, un
+  # path con "C:/" hace que GNU tar lo interprete como host remoto.
+  local _extract_dir; _extract_dir="$(dirname "$dest")"
+  if ! (cd "$_extract_dir" && tar -xzf "$TOOLS_DIR/$archive"); then
     rm -f "$tmp" 2>/dev/null || true
     error "No se pudo extraer Maven. Necesitás 'tar' (incluido en Git Bash)."
     return 1
   fi
-  mv "$TOOLS_DIR/apache-maven-${MAVEN_VERSION}" "$dest"
+  mv "$_extract_dir/apache-maven-${MAVEN_VERSION}" "$dest"
   rm -f "$tmp"
   [ "$PLATFORM" = "windows" ] || chmod +x "$dest/bin/mvn" 2>/dev/null || true
 
+  cap_mark_version_installed maven "$MAVEN_VERSION" 1
   maven_activate
   hash -r 2>/dev/null || true
   if command -v mvn >/dev/null 2>&1; then

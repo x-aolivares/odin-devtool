@@ -38,27 +38,31 @@ ensure_python_pip() {
 }
 
 ensure_python() {
-  local dest; dest="$(cap_path_python)"
+  local base; base="$(cap_path_python)"
+  # Layout versionado: versions/<ver>/ + current -> versions/<activa>.
+  # $dest = carpeta de la versión objetivo; $base/current es lo que va al PATH.
+  cap_migrate_legacy_layout python ""
+  local dest; dest="$(cap_version_dir python "$PYTHON_VERSION")"
+  local current_link; current_link="$(cap_current_link python)"
   local pyexe
   if [ "$PLATFORM" = "windows" ]; then pyexe="$dest/python.exe"; else pyexe="$dest/bin/python3"; fi
+  # Ya instalado (esta versión exacta en disco): reutilizar sin descargar.
   if [ -x "$pyexe" ]; then
     local ver; ver="$($pyexe -V 2>&1 | awk '{print $2}' || true)"
     if [[ "$ver" == "$PYTHON_VERSION"* ]]; then
-      # Ya instalado != utilizable: el embed 3.15+ puede no traer pip (o una
-      # corrida anterior pudo quedar a medias). Se repara in situ sin tocar
-      # el resto de la instalación.
       if ! ensure_python_pip "$pyexe"; then
         error "Python $ver está instalado pero SIN pip; no se registra como OK. (Reintentá o desinstalá la dependencia: odin uninstall python)"
         return 1
       fi
+      cap_mark_version_installed python "$ver" 1
       success "Python $ver ya instalado (con pip) ($pyexe)"
-      prepend_path "$(dirname "$pyexe")"
-      [ "$PLATFORM" = "windows" ] && [ -d "$dest/Scripts" ] && prepend_path "$dest/Scripts"
-      [ "$PLATFORM" != "windows" ] && prepend_path "$dest/bin"
+      prepend_path "$current_link"
+      [ "$PLATFORM" = "windows" ] && [ -d "$dest/Scripts" ] && prepend_path "$current_link/Scripts"
+      [ "$PLATFORM" != "windows" ] && prepend_path "$current_link/bin"
       hash -r 2>/dev/null || true
       return 0
     fi
-    info "Python $ver difiere de $PYTHON_VERSION; se reinstala."
+    info "Python $ver difiere de $PYTHON_VERSION; se instala la versión pedida."
   fi
   info "Instalando Python $PYTHON_VERSION ..."
   mkdir -p "$dest"
@@ -85,10 +89,11 @@ ensure_python() {
       # necesitan setuptools+wheel ya presentes en el interprete.
       "$dest/python.exe" -m pip install --no-warn-script-location setuptools wheel >/dev/null 2>&1 \
         || warn "No se pudieron instalar setuptools/wheel en Python $PYTHON_VERSION (algunos builds van a fallar)."
-      prepend_path "$dest"
-      prepend_path "$dest/Scripts"
-      persist_path "$(win_to_posix "$dest")" "Odin Python"
-      persist_path "$(win_to_posix "$dest/Scripts")" "Odin Python Scripts"
+      cap_mark_version_installed python "$PYTHON_VERSION" 1
+      prepend_path "$current_link"
+      prepend_path "$current_link/Scripts"
+      persist_path "$(win_to_posix "$base")" "Odin Python"
+      persist_path "$(win_to_posix "$base/Scripts")" "Odin Python Scripts"
       ;;
     mac|linux)
       # Use prebuilt if available via uv-like simple route: rely on system package manager is not allowed; fallback to python.org build is complex.
@@ -99,8 +104,9 @@ ensure_python() {
         if [[ "$sysver" == "$PYTHON_VERSION"* ]]; then
           mkdir -p "$dest/bin"
           ln -sf "$(command -v python3)" "$dest/bin/python3"
-          prepend_path "$dest/bin"
-          persist_path "$(win_to_posix "$dest/bin")" "Odin Python"
+          cap_mark_version_installed python "$sysver" 1
+          prepend_path "$current_link/bin"
+          persist_path "$(win_to_posix "$base/bin")" "Odin Python"
           success "Python del sistema cumple ($sysver)"; return 0
         fi
       fi

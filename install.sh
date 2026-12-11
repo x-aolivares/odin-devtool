@@ -110,7 +110,7 @@ odin_maybe_remote_refresh "$@"
 # one-liner (`bash <(curl …)`), no hay repo local: cada módulo se baja desde
 # la misma base remota que el propio install.sh. En ambos casos el resultado
 # es idéntico; si un módulo no se puede cargar, se aborta — nunca a medias.
-ODIN_MODULES="lib/common.sh lib/toolchain.sh lib/path.sh lib/registry.sh lib/repos.sh lib/caps/python.sh lib/caps/node.sh lib/caps/java.sh lib/caps/maven.sh lib/caps/awscli.sh lib/caps/session-manager.sh lib/caps/kafka.sh lib/dispatch.sh lib/ensure.sh lib/release.sh lib/uninstall.sh lib/report.sh lib/cli.sh"
+ODIN_MODULES="lib/common.sh lib/toolchain.sh lib/path.sh lib/registry.sh lib/versions.sh lib/repos.sh lib/caps/python.sh lib/caps/node.sh lib/caps/java.sh lib/caps/maven.sh lib/caps/awscli.sh lib/caps/session-manager.sh lib/caps/kafka.sh lib/dispatch.sh lib/ensure.sh lib/release.sh lib/uninstall.sh lib/report.sh lib/cli.sh"
 
 odin_load_modules() {
   local src_dir="" mod base
@@ -180,6 +180,8 @@ UNINSTALL_MODE=""
 UNINSTALL_SERVICE="user"
 INSTALL_MODE=""
 INSTALL_ALL=0
+DO_SWITCH=0
+SWITCH_TARGET=""
 DO_OPEN=0
 OPEN_PROJECT="odin"
 OPEN_PRINT=0
@@ -261,6 +263,26 @@ while [ $# -gt 0 ]; do
         esac
       done
       break ;;
+    switch)
+      DO_SWITCH=1
+      shift
+      # odin switch --dependencies <dep>:<versión>[,...]  (sin descargar)
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --dependencies|--dependency) shift ;;
+          --remote) shift ;;  # ya refrescado arriba
+          --) shift; break ;;
+          -*) error "Flag desconocida para switch: $1"; usage; exit 2 ;;
+          *)
+            if [ -n "$SWITCH_TARGET" ]; then
+              SWITCH_TARGET="${SWITCH_TARGET},$1"
+            else
+              SWITCH_TARGET="$1"
+            fi
+            shift ;;
+        esac
+      done
+      break ;;
     install)
       # Forma corta declarativa: odin install python:3.15.3[,awscli:1.48.15]
       #   odin install --dependencies --all [--remote]
@@ -312,6 +334,7 @@ while [ $# -gt 0 ]; do
     --purge) UNINSTALL_PURGE=1; shift ;;
     --list) LIST=1; shift ;;
     --dependencies) SHOW_DEPENDENCIES=1; shift ;;
+    --remote) shift ;;  # ya refrescado arriba; se tolera suelto
     --services) SHOW_SERVICES=1; shift ;;
     --version) SHOW_VERSION=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -393,6 +416,18 @@ main() {
     exit $?
   fi
 
+  # `odin switch --dependencies dep:versión`: cambia la versión activa sin
+  # descargar (solo re-apunta current + .state + pin local).
+  if [ "$DO_SWITCH" -eq 1 ]; then
+    if [ -z "$SWITCH_TARGET" ]; then
+      error "Uso: odin switch --dependencies <dep>:<versión>[,<dep>:<versión>...]"
+      usage
+      exit 2
+    fi
+    switch_dependencies "$SWITCH_TARGET" "user"
+    exit $?
+  fi
+
   # `odin uninstall …`: desinstala dependencias a mano o el propio Odín.
   # Va antes del gate standalone para que el one-liner pelado no lo capture.
   if [ "$DO_UNINSTALL" -eq 1 ]; then
@@ -440,7 +475,7 @@ main() {
   # y nunca llegan acá.
   if [ -z "$SERVICE" ] && [ "$RELEASE" -eq 0 ] && [ "$LIST" -eq 0 ] \
     && [ "$SHOW_SERVICES" -eq 0 ] && [ "$SHOW_DEPENDENCIES" -eq 0 ] \
-    && [ "$SHOW_VERSION" -eq 0 ] && [ "$DO_UNINSTALL" -eq 0 ] && [ "$DO_OPEN" -eq 0 ] \
+    && [ "$SHOW_VERSION" -eq 0 ] && [ "$DO_UNINSTALL" -eq 0 ] && [ "$DO_OPEN" -eq 0 ] && [ "$DO_SWITCH" -eq 0 ] \
     && [ "$INSTALL_ALL" -eq 0 ] \
     && [ "${#NEEDS[@]}" -eq 0 ]; then
     install_standalone

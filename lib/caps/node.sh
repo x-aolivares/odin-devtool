@@ -3,17 +3,22 @@ cap_version_node() { echo "$NODE_VERSION"; }
 cap_path_node()    { echo "$TOOLS_DIR/node"; }
 
 ensure_node() {
-  local dest; dest="$(cap_path_node)"
+  local base; base="$(cap_path_node)"
+  cap_migrate_legacy_layout node ""
+  local dest; dest="$(cap_version_dir node "$NODE_VERSION")"
+  local current_link; current_link="$(cap_current_link node)"
   local nodecmd="$dest/node"
   [ "$PLATFORM" = "windows" ] && nodecmd="$dest/node.exe"
   if [ -x "$nodecmd" ]; then
     local ver; ver="$($nodecmd -v 2>/dev/null | tr -d 'v\r' || true)"
     if [[ "$ver" == "$NODE_VERSION"* ]]; then
+      cap_mark_version_installed node "$ver" 1
       success "Node $ver ya instalado"
-      prepend_path "$dest"
+      prepend_path "$current_link"
+      [ "$PLATFORM" != "windows" ] && prepend_path "$current_link/bin"
       return 0
     fi
-    info "Node $ver difiere de $NODE_VERSION; se reinstala."
+    info "Node $ver difiere de $NODE_VERSION; se instala la versión pedida."
   fi
   info "Instalando Node $NODE_VERSION ..."
   mkdir -p "$dest"
@@ -32,8 +37,9 @@ ensure_node() {
       rm -f "$tmp"
       local inner; inner="$(find "$extract" -mindepth 1 -maxdepth 1 -type d | head -n1 || true)"
       rm -rf "$dest"; mv "$inner" "$dest"; rm -rf "$extract"
-      prepend_path "$dest"
-      persist_path "$(win_to_posix "$dest")" "Odin Node"
+      cap_mark_version_installed node "$NODE_VERSION" 1
+      prepend_path "$current_link"
+      persist_path "$(win_to_posix "$base")" "Odin Node"
       ;;
     mac)
       local arch_tag="x64"; [ "$ARCH_NORM" = "arm64" ] && arch_tag="arm64"
@@ -45,7 +51,8 @@ ensure_node() {
       tar -xzf "$tmp" -C "$extract"; rm -f "$tmp"
       local inner; inner="$(find "$extract" -mindepth 1 -maxdepth 1 -type d | head -n1 || true)"
       rm -rf "$dest"; mv "$inner" "$dest"; rm -rf "$extract"
-      prepend_path "$dest/bin"; persist_path "$(win_to_posix "$dest/bin")" "Odin Node"
+      cap_mark_version_installed node "$NODE_VERSION" 1
+      prepend_path "$current_link/bin"; persist_path "$(win_to_posix "$base/bin")" "Odin Node"
       ;;
     linux)
       local arch_tag="x64"; [ "$ARCH_NORM" = "arm64" ] && arch_tag="arm64"
@@ -57,7 +64,8 @@ ensure_node() {
       tar -xJf "$tmp" -C "$extract"; rm -f "$tmp"
       local inner; inner="$(find "$extract" -mindepth 1 -maxdepth 1 -type d | head -n1 || true)"
       rm -rf "$dest"; mv "$inner" "$dest"; rm -rf "$extract"
-      prepend_path "$dest/bin"; persist_path "$(win_to_posix "$dest/bin")" "Odin Node"
+      cap_mark_version_installed node "$NODE_VERSION" 1
+      prepend_path "$current_link/bin"; persist_path "$(win_to_posix "$base/bin")" "Odin Node"
       ;;
   esac
   hash -r 2>/dev/null || true

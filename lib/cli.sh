@@ -9,6 +9,7 @@ Uso:
   odin install python:3.15.3
   odin install python:3.15.3,awscli:1.48.15
   odin install --dependencies --all [--remote]
+  odin switch --dependencies python:3.14.3
   odin uninstall python
   odin uninstall --all
   odin uninstall --dependencies python,java
@@ -33,6 +34,12 @@ Opciones:
                          odin install --dependencies --all
                        Sin --service, el consumidor queda registrado como 'user'.
                        Acepta también las formas largas (--service/--need).
+  switch [deps]        Cambia la versión activa SIN descargar (reutiliza lo
+                       ya instalado en disco):
+                         odin switch --dependencies python:3.14.3
+                       Solo re-apunta current + active_version en el .state
+                       + pin local. Si esa versión nunca se instaló, falla:
+                       primero `odin install --dependencies python:3.14.3`.
   --remote             (install/uninstall) Primero refresca Odín desde master
                        (install.sh + módulos + toolchain) y re-ejecuta la
                        acción ya con el código nuevo:
@@ -147,14 +154,16 @@ ensure_odin_wrapper() {
 list_dependencies() {
   # Las dependencias que Odín puede instalar (python/java/maven/...).
   info "Dependencias de Odín (ODIN_HOME=$ODIN_HOME, v$ODIN_VERSION)"
-  local cap ver path state who installed
+  local cap ver path state who installed act ivs
   for cap in $KNOWN_CAPS; do
     ver="$(cap_version "$cap")"
     path="$(cap_path "$cap")"
     if [ -f "$(reg_file "$cap")" ]; then
       state="$(reg_get_field "$cap" version)"
+      act="$(reg_active_version "$cap")"
+      ivs="$(reg_list_installed_versions "$cap" | tr '\n' ',' | sed 's/,$//')"
       who="$(reg_list_consumers "$cap" | tr '\n' ',' | sed 's/,$//')"
-      installed="instalado (registrado: ${state:-?}; consumidores: ${who:-ninguno})"
+      installed="instalado (registrado: ${state:-?}; activa: ${act:-?}; en disco: ${ivs:-?}; consumidores: ${who:-ninguno})"
     else
       installed="no instalado"
     fi

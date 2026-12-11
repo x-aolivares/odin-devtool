@@ -3,7 +3,9 @@ cap_version_kafka() { echo "$KAFKA_VERSION"; }
 cap_path_kafka()    { echo "$TOOLS_DIR/kafka"; }
 
 ensure_kafka() {
-  local dest; dest="$(cap_path_kafka)"
+  local base; base="$(cap_path_kafka)"
+  cap_migrate_legacy_layout kafka ""
+  local dest; dest="$(cap_version_dir kafka "$KAFKA_VERSION")"
   local kafka_core="$dest/kafka-core" kafka_ui="$dest/kafka-ui"
   mkdir -p "$kafka_core" "$kafka_ui"
   local tgz="kafka_${SCALA_VERSION}-${KAFKA_VERSION}.tgz"
@@ -32,4 +34,5 @@ ensure_kafka() {
   else
     success "Kafdrop UI ya presente"
   fi
+  cap_mark_version_installed kafka "$KAFKA_VERSION" 1
 }

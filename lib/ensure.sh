@@ -7,6 +7,10 @@ ensure_one() {
 
   info "[$cap] asegurando (version objetivo: $version) para servicio '$service' ..."
   if cap_ensure "$cap"; then
+    # La versión asegurada queda instalada y activa (lado a lado en disco).
+    if cap_is_versioned "$cap"; then
+      cap_mark_version_installed "$cap" "$version" 1
+    fi
     # upsert consumer only on success
     if reg_add_consumer "$cap" "$service" "$version" "$path"; then
       success "[$cap] OK (registrado: $service)"

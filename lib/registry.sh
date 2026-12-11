@@ -76,9 +76,22 @@ reg_migrate_legacy_user() {
 reg_write() {
   local cap="$1" version="$2" path="$3"; shift 3
   local c f tmp; f="$(reg_file "$cap")"; tmp="${f}.tmp.$$"
+  # Preservar active_version + installed_version si ya existían (layout
+  # versionado); reg_set_version_state las reescribe explícitamente.
+  local _act="" _line
+  [ -f "$f" ] && { _line="$(grep -E '^active_version=' "$f" 2>/dev/null | tail -n 1 || true)"; [ -n "$_line" ] && _act="${_line#*=}"; }
+  local -a _installed=()
+  if [ -f "$f" ]; then
+    while IFS= read -r _line; do
+      case "$_line" in installed_version=*) _installed+=("${_line#installed_version=}") ;; esac
+    done < <(grep -E '^installed_version=' "$f" 2>/dev/null || true)
+  fi
   {
     printf 'name=%s\n' "$cap"
     printf 'version=%s\n' "$version"
+    [ -n "$_act" ] && printf 'active_version=%s\n' "$_act"
+    local _iv
+    for _iv in ${_installed[@]+"${_installed[@]}"}; do [ -n "$_iv" ] && printf 'installed_version=%s\n' "$_iv"; done
     printf 'path=%s\n' "$path"
     for c in "$@"; do [ -n "$c" ] && printf 'consumer=%s\n' "$c"; done
   } > "$tmp"

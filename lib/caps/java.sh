@@ -3,14 +3,19 @@ cap_version_java() { echo "$JAVA_VERSION"; }
 cap_path_java()    { echo "$TOOLS_DIR/java"; }
 
 ensure_java() {
-  local required_major="$JAVA_VERSION" dest; dest="$(cap_path_java)"
+  local required_major="$JAVA_VERSION"
+  local base; base="$(cap_path_java)"
+  cap_migrate_legacy_layout java ""
+  local dest; dest="$(cap_version_dir java "$required_major")"
+  local current_link; current_link="$(cap_current_link java)"
   # Ya instalado por Odin aunque esta shell no tenga cargado el PATH todavía.
   if [ -x "$dest/bin/java" ]; then
     local ver; ver="$("$dest/bin/java" -version 2>&1 | head -n 1 || true)"
     case "$ver" in
       *\"${required_major}.*|*\"${required_major}\"*)
+        cap_mark_version_installed java "$required_major" 1
         success "Java ${ver} ya instalado por Odin ($dest)"
-        prepend_path "$dest/bin"
+        prepend_path "$current_link/bin"
         return 0
         ;;
     esac
@@ -46,6 +51,7 @@ ensure_java() {
   download "$url" "$tmp" || { error "Falló descarga de Java"; return 1; }
   info "Extrayendo Java en $dest ..."
   rm -rf "$dest"; mkdir -p "$dest"
+  # (solo esta versión: las demás quedan intactas en versions/)
   if [ "$ext" = "zip" ]; then
     if command -v unzip >/dev/null 2>&1; then unzip -qo "$tmp" -d "$dest"
     elif command -v powershell.exe >/dev/null 2>&1; then
@@ -59,14 +65,15 @@ ensure_java() {
   if [ -n "$inner" ] && [ -d "$inner/bin" ]; then
     local tmpdir="$TOOLS_DIR/.java-tmp"; rm -rf "$tmpdir"; mv "$inner" "$tmpdir"; rm -rf "$dest"; mv "$tmpdir" "$dest"
   fi
+  cap_mark_version_installed java "$required_major" 1
   local bin_dir="$dest/bin"
   if [ -d "$bin_dir" ]; then
-    prepend_path "$bin_dir"
-    persist_path "$(win_to_posix "$bin_dir")" "Java"
-    export JAVA_HOME="$(win_to_posix "$dest")"
+    prepend_path "$current_link/bin"
+    persist_path "$(win_to_posix "$base/bin")" "Java"
+    export JAVA_HOME="$(win_to_posix "$base")"
     local bashrc="$HOME/.bashrc" marker="# odin: JAVA_HOME"
     if [ -f "$bashrc" ] && ! grep -qF "$marker" "$bashrc"; then
-      { echo ""; echo "$marker"; echo "export JAVA_HOME=\"$(win_to_posix "$dest")\""; } >> "$bashrc"
+      { echo ""; echo "$marker"; echo "export JAVA_HOME=\"$(win_to_posix "$base")\""; } >> "$bashrc"
       success "JAVA_HOME configurado en ~/.bashrc"
     fi
     hash -r 2>/dev/null || true
