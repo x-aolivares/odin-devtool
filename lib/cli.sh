@@ -16,6 +16,8 @@ Uso:
   odin uninstall --services horus-devtool,ares-devtool
   odin uninstall --service horus-devtool
   odin uninstall odin [--purge]
+  odin open [proyecto]          # odin | horus | ares (default: odin)
+  odin open horus --print       # solo imprime la ruta
   odin --dependencies
   odin --services
   install.sh --service <name> --need python,node,npm,...        (Horus/Ares)
@@ -65,6 +67,12 @@ Opciones:
                        nadie, borra la instalación. Con otros consumidores
                        vivos, conserva (salvo --force). 'odin uninstall odin
                        [--purge]' desinstala el propio Odín.
+  open [proyecto]      Navega al repo clonado de un proyecto (odin|horus|ares):
+                         odin open
+                         odin open horus --print
+                       La ruta se guarda en ~/.odin/state/repos/<proyecto>.path
+                       al instalar y se valida al leer. Si no está clonado,
+                       ofrece clonarlo en el directorio actual.
   --force, -f          (uninstall) Borra aun si otros consumidores la usan:
                          odin uninstall -f python
                          odin uninstall --dependencies -f python,java
@@ -91,8 +99,9 @@ print_version() {
 }
 
 ensure_odin_wrapper() {
-  # Genera ~/.odin/bin/odin (wrapper mínimo que ejecuta master) y lo deja
-  # en el PATH persistido. Idempotente.
+  # Genera ~/.odin/bin/odin (ejecutable: ejecuta master) + la función shell
+  # `odin()` en ~/.bashrc (necesaria para que `odin open` pueda hacer cd real:
+  # un proceso hijo nunca cambia el directorio de tu shell). Idempotente.
   local bin_dir="$ODIN_HOME/bin" wrapper="$ODIN_HOME/bin/odin"
   mkdir -p "$bin_dir"
   {
@@ -106,6 +115,33 @@ ensure_odin_wrapper() {
   chmod +x "$wrapper" 2>/dev/null || true
   prepend_path "$(win_to_posix "$bin_dir")"
   persist_path "$(win_to_posix "$bin_dir")" "bin"
+
+  # Función de shell: intercepta `open` para poder hacer cd en TU sesión.
+  # El resto de los comandos delega tal cual al ejecutable (la función solo
+  # captura la salida de `open` sin --print y la evalúa si es un cd).
+  local bashrc="$HOME/.bashrc" marker="# odin: shell-function"
+  [ -f "$bashrc" ] || touch "$bashrc"
+  if ! grep -qF "$marker" "$bashrc"; then
+    {
+      echo ""
+      echo "$marker"
+      echo 'odin() {'
+      echo "  if [ \"\$1\" = \"open\" ]; then"
+      echo "    local _out _rc"
+      echo "    _out=\"\$(\"$ODIN_HOME\"/bin/odin \"\$@\")\"; _rc=\$?"
+      echo "    local _cd; _cd=\"\$(printf '%s\\n' \"\$_out\" | grep '^cd ' | tail -n 1)\""
+      echo "    if [ \$_rc -eq 0 ] && [ -n \"\$_cd\" ]; then"
+      echo "      eval \"\$_cd\""
+      echo "    else"
+      echo "      \"\$ODIN_HOME\"/bin/odin \"\$@\""
+      echo "    fi"
+      echo "  else"
+      echo "    \"\$ODIN_HOME\"/bin/odin \"\$@\""
+      echo "  fi"
+      echo "}"
+    } >> "$bashrc"
+    success "Función shell 'odin' persistida en ~/.bashrc (cd real con 'odin open')"
+  fi
 }
 
 list_dependencies() {

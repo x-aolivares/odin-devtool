@@ -110,7 +110,7 @@ odin_maybe_remote_refresh "$@"
 # one-liner (`bash <(curl …)`), no hay repo local: cada módulo se baja desde
 # la misma base remota que el propio install.sh. En ambos casos el resultado
 # es idéntico; si un módulo no se puede cargar, se aborta — nunca a medias.
-ODIN_MODULES="lib/common.sh lib/toolchain.sh lib/path.sh lib/registry.sh lib/caps/python.sh lib/caps/node.sh lib/caps/java.sh lib/caps/maven.sh lib/caps/awscli.sh lib/caps/session-manager.sh lib/caps/kafka.sh lib/dispatch.sh lib/ensure.sh lib/release.sh lib/uninstall.sh lib/report.sh lib/cli.sh"
+ODIN_MODULES="lib/common.sh lib/toolchain.sh lib/path.sh lib/registry.sh lib/repos.sh lib/caps/python.sh lib/caps/node.sh lib/caps/java.sh lib/caps/maven.sh lib/caps/awscli.sh lib/caps/session-manager.sh lib/caps/kafka.sh lib/dispatch.sh lib/ensure.sh lib/release.sh lib/uninstall.sh lib/report.sh lib/cli.sh"
 
 odin_load_modules() {
   local src_dir="" mod base
@@ -180,6 +180,9 @@ UNINSTALL_MODE=""
 UNINSTALL_SERVICE="user"
 INSTALL_MODE=""
 INSTALL_ALL=0
+DO_OPEN=0
+OPEN_PROJECT="odin"
+OPEN_PRINT=0
 declare -a NEEDS=()
 declare -a NEED_VERSIONS=()
 
@@ -240,6 +243,21 @@ while [ $# -gt 0 ]; do
               if [ -z "$UNINSTALL_MODE" ]; then UNINSTALL_MODE="dependencies"; fi
             fi
             shift ;;
+        esac
+      done
+      break ;;
+    open)
+      DO_OPEN=1
+      shift
+      # odin open [proyecto] [--print]  (proyecto default: odin)
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --print) OPEN_PRINT=1; shift ;;
+          odin|odin-devtool|horus|horus-devtool|ares|ares-devtool)
+            OPEN_PROJECT="$(normalize_project "$1")"; shift ;;
+          --remote) shift ;;  # ya refrescado arriba
+          -*) error "Flag desconocida para open: $1"; usage; exit 2 ;;
+          *) error "Proyecto desconocido para open: '$1' (conocidos: $KNOWN_PROJECTS)"; usage; exit 2 ;;
         esac
       done
       break ;;
@@ -337,6 +355,15 @@ install_standalone() {
   # ningún runtime (eso es --need, vía Horus/Ares o directamente).
   info "Instalando el comando 'odin'..."
   ensure_odin_wrapper
+  # Si estamos corriendo desde un clon local, registrar su ruta (odin open).
+  case "${BASH_SOURCE[0]:-}" in
+    ''|/dev/fd/*|*/fd/*) ;;
+    *)
+      local _d
+      _d="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || true)"
+      [ -n "$_d" ] && [ -f "$_d/toolchain.env" ] && register_repo odin "$_d"
+      ;;
+  esac
   hash -r 2>/dev/null || true
   if command -v odin >/dev/null 2>&1; then
     success "odin listo: $(command -v odin)"
@@ -353,6 +380,18 @@ main() {
   info "ODIN_HOME: $ODIN_HOME"
   info "Tools: $TOOLS_DIR"
   echo
+
+  # `odin open [proyecto] [--print]`: navega al repo clonado (cd vía la
+  # función de shell del wrapper; acá solo se imprime la orden o la ruta).
+  if [ "$DO_OPEN" -eq 1 ]; then
+    ensure_odin_wrapper
+    if [ "$OPEN_PRINT" -eq 1 ]; then
+      open_repo "$OPEN_PROJECT" "--print"
+    else
+      open_repo "$OPEN_PROJECT"
+    fi
+    exit $?
+  fi
 
   # `odin uninstall …`: desinstala dependencias a mano o el propio Odín.
   # Va antes del gate standalone para que el one-liner pelado no lo capture.
@@ -401,7 +440,7 @@ main() {
   # y nunca llegan acá.
   if [ -z "$SERVICE" ] && [ "$RELEASE" -eq 0 ] && [ "$LIST" -eq 0 ] \
     && [ "$SHOW_SERVICES" -eq 0 ] && [ "$SHOW_DEPENDENCIES" -eq 0 ] \
-    && [ "$SHOW_VERSION" -eq 0 ] && [ "$DO_UNINSTALL" -eq 0 ] \
+    && [ "$SHOW_VERSION" -eq 0 ] && [ "$DO_UNINSTALL" -eq 0 ] && [ "$DO_OPEN" -eq 0 ] \
     && [ "$INSTALL_ALL" -eq 0 ] \
     && [ "${#NEEDS[@]}" -eq 0 ]; then
     install_standalone
@@ -483,8 +522,17 @@ main() {
     fi
   done
 
-  # Dejar siempre el wrapper `odin` disponible (idempotente).
+  # Dejar siempre el wrapper `odin` disponible (idempotente) y registrar
+  # este repo si corremos desde un clon local (para `odin open odin`).
   ensure_odin_wrapper
+  case "${BASH_SOURCE[0]:-}" in
+    ''|/dev/fd/*|*/fd/*) ;;
+    *)
+      local _rd
+      _rd="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || true)"
+      [ -n "$_rd" ] && [ -f "$_rd/toolchain.env" ] && register_repo odin "$_rd"
+      ;;
+  esac
 
   info "Servicio: $SERVICE"
   info "Dependencias solicitadas: ${caps[*]}"

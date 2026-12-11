@@ -1,0 +1,176 @@
+# --- Registry de repos (dónde quedó clonado cada proyecto) ------------------
+# Fuente única: ~/.odin/state/repos/<proyecto>.path (una ruta por línea).
+# Lo escribe cada install al resolver su repo; `odin open` lo lee y valida
+# que la ruta siga existiendo antes de usarla. Nada de archivos repartidos
+# por proyecto (~/.horus/repo-path, ~/.ares/...): un solo lugar, un formato.
+
+REPOS_DIR="$STATE_DIR/repos"
+KNOWN_PROJECTS="odin horus ares"
+
+repo_file() { printf '%s/%s.path' "$REPOS_DIR" "$1"; }
+
+# Normaliza el nombre pedido: odin|horus|ares (+ alias -devtool).
+normalize_project() {
+  case "$1" in
+    odin|odin-devtool) echo "odin" ;;
+    horus|horus-devtool) echo "horus" ;;
+    ares|ares-devtool) echo "ares" ;;
+    *) echo "" ;;
+  esac
+}
+
+project_repo_url() {
+  case "$1" in
+    odin) echo "https://github.com/x-aolivares/odin-devtool.git" ;;
+    horus) echo "https://github.com/x-aolivares/horus-devtool.git" ;;
+    ares) echo "https://github.com/x-aolivares/ares-devtool.git" ;;
+    *) echo "" ;;
+  esac
+}
+
+project_marker() {
+  # Archivo que identifica a cada repo (para validar candidatos).
+  case "$1" in
+    odin) echo "toolchain.env" ;;
+    horus|ares) echo "pyproject.toml" ;;
+    *) echo "" ;;
+  esac
+}
+
+# Guarda la ruta resuelta de un proyecto. $1 = proyecto, $2 = ruta (absoluta o relativa).
+register_repo() {
+  local proj dir
+  proj="$(normalize_project "${1:-}")"
+  dir="${2:-}"
+  [ -n "$proj" ] && [ -n "$dir" ] || return 0
+  # Resolver a ruta absoluta si es relativa.
+  case "$dir" in
+    /*|[A-Za-z]:/*) ;;
+    *) dir="$(cd "$dir" 2>/dev/null && pwd || printf '%s' "$dir")" ;;
+  esac
+  mkdir -p "$REPOS_DIR"
+  printf '%s\n' "$dir" > "$(repo_file "$proj")"
+}
+
+# Lee la ruta registrada si sigue existiendo; si no, la descarta.
+registered_repo() {
+  # $1 = proyecto -> imprime la ruta válida o nada.
+  local proj f dir
+  proj="$(normalize_project "${1:-}")"
+  [ -n "$proj" ] || return 0
+  f="$(repo_file "$proj")"
+  [ -f "$f" ] || return 0
+  dir="$(head -n 1 "$f" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+  [ -n "$dir" ] && [ -d "$dir" ] || return 0
+  printf '%s' "$dir"
+}
+
+# Busca un clon existente del proyecto en los lugares habituales.
+# $1 = proyecto. Imprime la primera ruta válida o nada.
+find_repo_candidate() {
+  local proj="$1" marker cand
+  marker="$(project_marker "$proj")"
+  [ -n "$marker" ] || return 0
+  local -a bases=(
+    "$PWD"
+    "$(dirname "$PWD")"
+    "$HOME"
+    "$HOME/tools"
+    "/c/Development/tools"
+    "/c/Development"
+  )
+  local b
+  for b in "${bases[@]}"; do
+    case "$proj" in
+      odin) cand="$b/odin-devtool" ;;
+      horus) cand="$b/horus-devtool" ;;
+      ares) cand="$b/ares-devtool" ;;
+    esac
+    if [ -d "$cand/.git" ] && [ -f "$cand/$marker" ]; then
+      # Confirmar que sea este repo por el remoto, no otra carpeta homónima.
+      if git -C "$cand" remote get-url origin 2>/dev/null | grep -q "${proj}-devtool"; then
+        printf '%s' "$cand"
+        return 0
+      fi
+    fi
+  done
+  return 0
+}
+
+# Resuelve la ruta de un proyecto: registro válido → candidato en disco →
+# vacío. Si encontró candidato nuevo, lo registra (autocura).
+resolve_repo_path() {
+  # $1 = proyecto -> imprime ruta absoluta o nada.
+  local proj dir
+  proj="$(normalize_project "${1:-}")"
+  [ -n "$proj" ] || return 0
+  dir="$(registered_repo "$proj")"
+  if [ -n "$dir" ]; then
+    printf '%s' "$dir"
+    return 0
+  fi
+  # Registro vencido o inexistente: buscar en disco y re-registrar.
+  dir="$(find_repo_candidate "$proj")"
+  if [ -n "$dir" ]; then
+    register_repo "$proj" "$dir"
+    printf '%s' "$dir"
+  fi
+  return 0
+}
+
+# Abre (navega a) el repo de un proyecto.
+# $1 = proyecto (odin|horus|ares, default odin), $2 = --print (solo imprimir).
+# Retorno: 0 ok, 1 no encontrado/no clonado, 2 proyecto desconocido.
+open_repo() {
+  local proj="${1:-odin}" print_only="${2:-}"
+  proj="$(normalize_project "$proj")"
+  if [ -z "$proj" ]; then
+    error "Proyecto desconocido: '${1:-}' (conocidos: $KNOWN_PROJECTS)"
+    return 2
+  fi
+
+  local dir
+  dir="$(resolve_repo_path "$proj")"
+
+  if [ -z "$dir" ]; then
+    local url; url="$(project_repo_url "$proj")"
+    warn "El repo de '$proj' no está clonado todavía (buscado en: registro, \$PWD, padre, ~/tools, /c/Development/tools)."
+    # Ofrecer clonar en el directorio actual si es interactivo.
+    if [ "$print_only" != "--print" ] && [ -t 0 ] && [ -t 1 ]; then
+      local dest="$PWD/${proj}-devtool"
+      printf '%s[odin]%s No se encontró. ¿Clonar %s en %s? [y/N] ' "$C_CYAN" "$C_RESET" "$url" "$dest"
+      local ans=""
+      read -r ans || ans=""
+      case "$ans" in
+        y|Y|yes|YES|s|S|si|sí)
+          info "Clonando $proj en $dest ..."
+          if git clone "$url" "$dest"; then
+            register_repo "$proj" "$dest"
+            dir="$dest"
+          else
+            error "No se pudo clonar $proj."
+            return 1
+          fi
+          ;;
+        *)
+          warn "Sin clonar. Para instalarlo: odin install (o corré su install.sh)"
+          return 1
+          ;;
+      esac
+    else
+      warn "Para clonarlo: git clone $url"
+      return 1
+    fi
+  fi
+
+  if [ "$print_only" = "--print" ]; then
+    printf '%s\n' "$dir"
+    return 0
+  fi
+
+  # Navegar de verdad: este proceso es hijo y NO puede cambiar el cd de la
+  # shell del usuario. Por eso el wrapper `odin` es una función de shell
+  # (ver ensure_odin_wrapper): evalúa esta salida. Acá se imprime la orden.
+  printf 'cd %q\n' "$dir"
+  return 0
+}
