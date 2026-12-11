@@ -103,6 +103,25 @@ La versión de Odín es la constante `ODIN_VERSION` en `install.sh` (la imprime
 
 Si el release agrupa varios cambios, la versión la define el de mayor alcance.
 
+## Convención de nombres de comandos
+
+Los comandos se piensan como una conversación con la terminal: **verbo humano
++ objeto**, sin siglas obligatorias. Ejemplos: `odin open horus`,
+`odin install --dependencies python:3.15.3`, `ares run`, `ares sync`.
+
+- El **entrypoint manda**: `odin`, `ares`, `horus` + verbo. Nunca verbos sueltos
+  que colisionen con binarios del sistema (`run`, `sync`, `build` a secas).
+- Una sola fuente por concepto: la navegación va a un repo es `odin open
+  <proyecto>`; ver/servir el README de un proyecto es `odin readme <proyecto>`.
+  Los proyectos **no** mantienen comandos propios equivalentes
+  (nada de `groot`, `horus edit`/`home`, ni `mdopen --<proyecto>` propio).
+- Renombrar = agregar el nombre humano y conservar el viejo como **alias**
+  (compatibilidad), nunca borrar funcionalidad ni cambiar parámetros.
+- Los alias cortos históricos (`mrun`, `gfp`, …) se retiran solo cuando el
+  mantenedor lo confirme; mientras tanto siguen funcionando.
+- Superficie mínima: si dos comandos hacen lo mismo, queda uno. Si un flag
+  solo sirve para un caso raro, va a `.env`/config, no a la CLI pública.
+
 ## Principles
 
 - **Modular** — cada capacidad/flujo en su propio módulo (`lib/caps/python.sh`, `lib/registry.sh`, …)

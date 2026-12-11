@@ -118,6 +118,40 @@ resolve_repo_path() {
   return 0
 }
 
+# Muestra/abre el README de un proyecto (centralizado en Odín, igual que open).
+# $1 = proyecto (odin|horus|ares, default odin), $2 = archivo (default README.md)
+#      o --open para abrir en el navegador en vez de imprimir por terminal.
+# Retorno: 0 ok, 1 sin README/sin repo, 2 proyecto desconocido.
+show_readme() {
+  local proj="${1:-odin}" file="${2:-README.md}"
+  proj="$(normalize_project "$proj")"
+  if [ -z "$proj" ]; then
+    error "Proyecto desconocido: '${1:-}' (conocidos: $KNOWN_PROJECTS)"
+    return 2
+  fi
+  local dir target
+  dir="$(resolve_repo_path "$proj")"
+  if [ -z "$dir" ]; then
+    warn "El repo de '$proj' no está clonado todavía. Abrilo/clonalo con: odin open $proj"
+    return 1
+  fi
+  target="$dir/$file"
+  if [ ! -f "$target" ]; then
+    error "No existe $target"
+    return 1
+  fi
+  if [ "${3:-}" = "--open" ] || [ "$file" = "--open" ]; then
+    # Abrir en el navegador/editor por defecto del sistema.
+    if command -v cmd.exe >/dev/null 2>&1; then
+      cmd.exe /c start "" "$(cygpath -w "$target" 2>/dev/null || printf '%s' "$target")" >/dev/null 2>&1 && return 0
+    fi
+    if command -v xdg-open >/dev/null 2>&1; then xdg-open "$target" >/dev/null 2>&1 && return 0; fi
+    if command -v open >/dev/null 2>&1; then open "$target" >/dev/null 2>&1 && return 0; fi
+    warn "No pude abrir un navegador; te muestro el contenido:"
+  fi
+  cat "$target"
+}
+
 # Abre (navega a) el repo de un proyecto.
 # $1 = proyecto (odin|horus|ares, default odin), $2 = --print (solo imprimir).
 # Retorno: 0 ok, 1 no encontrado/no clonado, 2 proyecto desconocido.

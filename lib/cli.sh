@@ -19,6 +19,8 @@ Uso:
   odin uninstall odin [--purge]
   odin open [proyecto]          # odin | horus | ares (default: odin)
   odin open horus --print       # solo imprime la ruta
+  odin readme [proyecto]        # ver el README del proyecto (centralizado)
+  odin readme horus --open      # abrirlo en el navegador
   odin --dependencies
   odin --services
   install.sh --service <name> --need python,node,npm,...        (Horus/Ares)
@@ -80,6 +82,12 @@ Opciones:
                        La ruta se guarda en ~/.odin/state/repos/<proyecto>.path
                        al instalar y se valida al leer. Si no está clonado,
                        ofrece clonarlo en el directorio actual.
+  readme [proyecto]    Muestra el README del proyecto (centralizado en Odín,
+                         igual que open; resuelve vía el mismo registro):
+                         odin readme
+                         odin readme horus
+                         odin readme horus --open
+                       --open lo abre en el navegador; sin flag, por terminal.
   --force, -f          (uninstall) Borra aun si otros consumidores la usan:
                          odin uninstall -f python
                          odin uninstall --dependencies -f python,java

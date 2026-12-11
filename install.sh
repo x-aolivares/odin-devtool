@@ -182,6 +182,10 @@ INSTALL_MODE=""
 INSTALL_ALL=0
 DO_SWITCH=0
 SWITCH_TARGET=""
+DO_README=0
+README_PROJECT="odin"
+README_FILE="README.md"
+README_OPEN=0
 DO_OPEN=0
 OPEN_PROJECT="odin"
 OPEN_PRINT=0
@@ -245,6 +249,21 @@ while [ $# -gt 0 ]; do
               if [ -z "$UNINSTALL_MODE" ]; then UNINSTALL_MODE="dependencies"; fi
             fi
             shift ;;
+        esac
+      done
+      break ;;
+    readme)
+      DO_README=1
+      shift
+      # odin readme [--open] [proyecto] [archivo]  (archivo default README.md)
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --open) README_OPEN=1; shift ;;
+          --remote) shift ;;  # ya refrescado arriba
+          odin|odin-devtool|horus|horus-devtool|ares|ares-devtool)
+            README_PROJECT="$(normalize_project "$1")"; shift ;;
+          -*) error "Flag desconocida para readme: $1"; usage; exit 2 ;;
+          *) README_FILE="$1"; shift ;;
         esac
       done
       break ;;
@@ -404,6 +423,17 @@ main() {
   info "Tools: $TOOLS_DIR"
   echo
 
+  # `odin readme [proyecto]`: ver el README del proyecto, centralizado.
+  if [ "$DO_README" -eq 1 ]; then
+    ensure_odin_wrapper
+    if [ "$README_OPEN" -eq 1 ]; then
+      show_readme "$README_PROJECT" "$README_FILE" "--open"
+    else
+      show_readme "$README_PROJECT" "$README_FILE"
+    fi
+    exit $?
+  fi
+
   # `odin open [proyecto] [--print]`: navega al repo clonado (cd vía la
   # función de shell del wrapper; acá solo se imprime la orden o la ruta).
   if [ "$DO_OPEN" -eq 1 ]; then
@@ -475,7 +505,7 @@ main() {
   # y nunca llegan acá.
   if [ -z "$SERVICE" ] && [ "$RELEASE" -eq 0 ] && [ "$LIST" -eq 0 ] \
     && [ "$SHOW_SERVICES" -eq 0 ] && [ "$SHOW_DEPENDENCIES" -eq 0 ] \
-    && [ "$SHOW_VERSION" -eq 0 ] && [ "$DO_UNINSTALL" -eq 0 ] && [ "$DO_OPEN" -eq 0 ] && [ "$DO_SWITCH" -eq 0 ] \
+    && [ "$SHOW_VERSION" -eq 0 ] && [ "$DO_UNINSTALL" -eq 0 ] && [ "$DO_OPEN" -eq 0 ] && [ "$DO_SWITCH" -eq 0 ] && [ "$DO_README" -eq 0 ] \
     && [ "$INSTALL_ALL" -eq 0 ] \
     && [ "${#NEEDS[@]}" -eq 0 ]; then
     install_standalone
