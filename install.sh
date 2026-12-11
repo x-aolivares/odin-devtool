@@ -21,7 +21,7 @@
 #                      con los mismos argumentos (toolchain + módulos nuevos)
 set -uo pipefail
 
-ODIN_VERSION="0.1.0"
+ODIN_VERSION="0.1.1"
 ODIN_INSTALL_URL="${ODIN_INSTALL_URL:-https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh}"
 
 ODIN_HOME_DEFAULT="$HOME/.odin"
