@@ -57,6 +57,16 @@ remove_dependency_install() {
   fi
   rm -f "$(reg_file "$cap")"
   clear_local_pin "$cap"
+  # Simétrico a persist_path: quitar también del PATH de Usuario de Windows.
+  if [ "$PLATFORM" = "windows" ]; then
+    case "$path" in
+      */python|*/node|*/java|*/maven|*/kafka|*/session-manager-plugin)
+        unpersist_windows_user_path "$path"
+        unpersist_windows_user_path "$path/Scripts"
+        unpersist_windows_user_path "$path/bin"
+        ;;
+    esac
+  fi
 }
 
 # Libera a UN servicio de UNA dependencia y hace GC si queda sola.
@@ -257,6 +267,10 @@ uninstall_odin_itself() {
   # 1) El comando.
   rm -f "$ODIN_HOME/bin/odin"
   success "Comando 'odin' eliminado ($ODIN_HOME/bin/odin)"
+  # 1b) PATH de Usuario de Windows (inverso de persist_path).
+  if [ "$PLATFORM" = "windows" ]; then
+    unpersist_windows_user_path "$(win_to_posix "$ODIN_HOME/bin")"
+  fi
   # 2) PATH/bloques en ~/.bashrc.
   remove_odin_bashrc_blocks
   # 3) Pin local.
