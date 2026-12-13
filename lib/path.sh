@@ -15,25 +15,97 @@ prepend_path() {
   case ":$PATH:" in *":$dir:"*) ;; *) export PATH="$dir:$PATH" ;; esac
 }
 
+# El rc que lee la shell del usuario al abrir una terminal interactiva.
+# En macOS el default es zsh: escribir solo en ~/.bashrc deja `odin` invisible
+# en Terminal.app. Windows/Git Bash y Linux/bash usan ~/.bashrc.
+# Si ya hay ~/.zshrc (o $SHELL es zsh) se usa ese; en macOS/login shells se
+# asegura además que ~/.bash_profile cargue ~/.bashrc (Terminal lo lee antes).
+shell_rc() {
+  if [ -n "${SHELL:-}" ]; then
+    case "$SHELL" in
+      */zsh) printf '%s' "$HOME/.zshrc"; return 0 ;;
+      */bash) printf '%s' "$HOME/.bashrc"; return 0 ;;
+    esac
+  fi
+  if [ -f "$HOME/.zshrc" ]; then printf '%s' "$HOME/.zshrc"; return 0; fi
+  printf '%s' "$HOME/.bashrc"
+}
+
+# Asegura que un rc de login cargue el interactivo (macOS Terminal.app lee
+# ~/.bash_profile en login shells bash; sin esto el bloque nunca corre).
+ensure_login_profile() {
+  local profile="$HOME/.bash_profile"
+  [ "$PLATFORM" = "mac" ] || return 0
+  [ -f "$profile" ] || touch "$profile"
+  if ! grep -qF '.bashrc' "$profile" 2>/dev/null; then
+    {
+      echo ""
+      echo '# odin: login->bashrc'
+      echo '[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"'
+    } >> "$profile"
+  fi
+}
+
+# Escribe un bloque con marcador en un rc (idempotente por marcador).
+# $1 = rc, $2 = marcador, resto = líneas del bloque (sin el marcador).
+persist_block() {
+  local rc="$1" marker="$2"; shift 2
+  [ -n "$rc" ] || return 0
+  touch "$rc" 2>/dev/null || return 0
+  if grep -qF "$marker" "$rc"; then return 0; fi
+  {
+    echo ""
+    echo "$marker"
+    printf '%s\n' "$@"
+  } >> "$rc"
+}
+
 persist_path() {
   local posix_dir="$1" label="$2"
   local bashrc="$HOME/.bashrc" marker="# odin: $label"
-  [ -f "$bashrc" ] || touch "$bashrc"
-  if ! grep -qF "$marker" "$bashrc"; then
-    {
-      echo ""
-      echo "$marker"
-      echo "if [ -d \"$posix_dir\" ]; then"
-      echo "  case \":\$PATH:\" in *:\"$posix_dir\":*) ;; *) export PATH=\"$posix_dir:\$PATH\" ;; esac"
-      echo "fi"
-    } >> "$bashrc"
-    success "PATH persistido en ~/.bashrc ($label)"
+  local rc; rc="$(shell_rc)"
+  # Bloque PATH en el rc de la shell que el usuario sí abre (+ .bashrc siempre,
+  # para no romper Git Bash en Windows ni bash en Linux).
+  local line="export PATH=\"$posix_dir:\$PATH\""
+  persist_block "$rc" "$marker" "$line"
+  if [ "$rc" != "$bashrc" ]; then
+    persist_block "$bashrc" "$marker" "$line"
   fi
+  ensure_login_profile
+  success "PATH persistido ($label) en ${rc/#$HOME/\~}"
   # En Windows, Git Bash lee .bashrc pero PowerShell/CMD leen el PATH de
   # Usuario del sistema: sin esto, `python`/`odin` no existen fuera de Bash.
   if [ "$PLATFORM" = "windows" ]; then
     persist_windows_user_path "$posix_dir" "$label"
   fi
+}
+
+# Persiste `export NAME="valor"` en el rc correcto (mismo criterio que arriba).
+persist_env_var() {
+  local name="$1" value="$2" label="$3"
+  local bashrc="$HOME/.bashrc" marker="# odin: $label"
+  local rc; rc="$(shell_rc)"
+  local line="export ${name}=\"${value}\""
+  persist_block "$rc" "$marker" "$line"
+  if [ "$rc" != "$bashrc" ]; then
+    persist_block "$bashrc" "$marker" "$line"
+  fi
+  ensure_login_profile
+}
+
+# Resuelve symlinks sin GNU `readlink -f` (no existe en macOS/BSD).
+# Imprime la ruta real; si no se puede resolver, la ruta tal cual.
+resolve_symlink() {
+  local p="$1" target dir n=0
+  while [ -L "$p" ] && [ "$n" -lt 20 ]; do
+    target="$(readlink "$p" 2>/dev/null)" || break
+    case "$target" in
+      /*) p="$target" ;;
+      *) dir="$(dirname "$p")"; p="$dir/$target" ;;
+    esac
+    n=$((n + 1))
+  done
+  printf '%s' "$p"
 }
 
 # Agrega $1 (ruta POSIX /c/...) al PATH de Usuario de Windows, sin duplicados.

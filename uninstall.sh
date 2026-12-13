@@ -78,24 +78,27 @@ resolve_repo() {
 }
 
 remove_odin_bashrc_blocks() {
-  local bashrc="$HOME/.bashrc"
-  [ -f "$bashrc" ] || return 0
-  grep -qF '# odin:' "$bashrc" || return 0
-  local tmp; tmp="$(mktemp "${bashrc}.XXXXXX")"
-  awk '
-    BEGIN { skip=0 }
-    {
-      if (index($0, "# odin:") > 0) { skip=1; next }
-      if (skip) {
-        if ($0 ~ /^fi$/) { skip=0; next }
-        if ($0 ~ /^export /) { skip=0; next }
-        next
+  local rc tmp
+  for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.bash_profile" "$HOME/.zprofile"; do
+    [ -f "$rc" ] || continue
+    grep -qF '# odin:' "$rc" || continue
+    tmp="$(mktemp "${rc}.XXXXXX")"
+    awk '
+      BEGIN { skip=0 }
+      {
+        if (index($0, "# odin:") > 0) { skip=1; next }
+        if (skip) {
+          if ($0 ~ /^fi$/) { skip=0; next }
+          if ($0 ~ /^export /) { skip=0; next }
+          if ($0 ~ /^}$/) { skip=0; next }
+          next
+        }
+        print $0
       }
-      print $0
-    }
-  ' "$bashrc" > "$tmp"
-  mv "$tmp" "$bashrc"
-  success "Bloques de Odín eliminados de ~/.bashrc"
+    ' "$rc" > "$tmp"
+    mv "$tmp" "$rc"
+  done
+  success "Bloques de Odín eliminados de los rc de shell"
 }
 
 uninstall_odin_command() {
