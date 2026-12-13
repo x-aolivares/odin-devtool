@@ -238,26 +238,34 @@ uninstall_services() {
 # Quita de ~/.bashrc los bloques que Odín persistió (`# odin: <label>`
 # + el `if [ -d ... ]` siguiente de persist_path, y exports sueltos
 # tipo JAVA_HOME/MAVEN_HOME marcados igual).
-remove_odin_bashrc_blocks() {
-  local bashrc="$HOME/.bashrc"
-  [ -f "$bashrc" ] || return 0
-  grep -qF '# odin:' "$bashrc" || return 0
-  local tmp; tmp="$(mktemp "${bashrc}.XXXXXX")"
+_remove_blocks_from_rc() {
+  # $1 = rc. Quita bloques `# odin: …` (PATH + función) y exports sueltos.
+  local rc="$1"
+  [ -f "$rc" ] || return 0
+  grep -qF '# odin:' "$rc" || return 0
+  local tmp; tmp="$(mktemp "${rc}.XXXXXX")"
   awk '
     BEGIN { skip=0 }
     {
       if (index($0, "# odin:") > 0) { skip=1; next }
       if (skip) {
         if ($0 ~ /^fi$/) { skip=0; next }
-        # export suelto de una línea (JAVA_HOME/MAVEN_HOME)
         if ($0 ~ /^export /) { skip=0; next }
+        if ($0 ~ /^}$/) { skip=0; next }
         next
       }
       print $0
     }
-  ' "$bashrc" > "$tmp"
-  mv "$tmp" "$bashrc"
-  success "Bloques de Odín eliminados de ~/.bashrc"
+  ' "$rc" > "$tmp"
+  mv "$tmp" "$rc"
+}
+
+remove_odin_bashrc_blocks() {
+  local rc
+  for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.bash_profile" "$HOME/.zprofile"; do
+    _remove_blocks_from_rc "$rc"
+  done
+  success "Bloques de Odín eliminados de los rc de shell"
 }
 
 uninstall_odin_itself() {

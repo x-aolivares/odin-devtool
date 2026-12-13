@@ -14,11 +14,8 @@ maven_activate() {
   prepend_path "$dest/bin"
   persist_path "$(win_to_posix "$dest/bin")" "Maven"
   export MAVEN_HOME="$(win_to_posix "$dest")"
-  local bashrc="$HOME/.bashrc" marker="# odin: MAVEN_HOME"
-  if [ -f "$bashrc" ] && ! grep -qF "$marker" "$bashrc"; then
-    { echo ""; echo "$marker"; echo "export MAVEN_HOME=\"$(win_to_posix "$dest")\""; } >> "$bashrc"
-    success "MAVEN_HOME configurado en ~/.bashrc"
-  fi
+  persist_env_var MAVEN_HOME "$(win_to_posix "$dest")" "MAVEN_HOME"
+  success "MAVEN_HOME configurado ($dest)"
 }
 
 ensure_maven() {
@@ -61,7 +58,7 @@ ensure_maven() {
       # el home desde el binario (resolviendo symlinks) y confirmar que es un
       # home de Maven (tiene conf/ o boot/) antes de persistirlo.
       local resolved sys_home
-      resolved="$(readlink -f "$mvn_path" 2>/dev/null || echo "$mvn_path")"
+      resolved="$(resolve_symlink "$mvn_path")"
       sys_home="$(dirname "$(dirname "$resolved")")"
       if [ -d "$sys_home/conf" ] || [ -d "$sys_home/boot" ]; then
         maven_activate "$sys_home"

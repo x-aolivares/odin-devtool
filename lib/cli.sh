@@ -134,28 +134,37 @@ ensure_odin_wrapper() {
   # Función de shell: intercepta `open` para poder hacer cd en TU sesión.
   # El resto de los comandos delega tal cual al ejecutable (la función solo
   # captura la salida de `open` sin --print y la evalúa si es un cd).
+  # Va al rc correcto (zsh en macOS, bash en el resto) + ~/.bashrc siempre.
   local bashrc="$HOME/.bashrc" marker="# odin: shell-function"
-  [ -f "$bashrc" ] || touch "$bashrc"
-  if ! grep -qF "$marker" "$bashrc"; then
-    {
-      echo ""
-      echo "$marker"
-      echo 'odin() {'
-      echo "  if [ \"\$1\" = \"open\" ]; then"
-      echo "    local _out _rc"
-      echo "    _out=\"\$(\"$ODIN_HOME\"/bin/odin \"\$@\")\"; _rc=\$?"
-      echo "    local _cd; _cd=\"\$(printf '%s\\n' \"\$_out\" | grep '^cd ' | tail -n 1)\""
-      echo "    if [ \$_rc -eq 0 ] && [ -n \"\$_cd\" ]; then"
-      echo "      eval \"\$_cd\""
-      echo "    else"
-      echo "      \"\$ODIN_HOME\"/bin/odin \"\$@\""
-      echo "    fi"
-      echo "  else"
-      echo "    \"\$ODIN_HOME\"/bin/odin \"\$@\""
-      echo "  fi"
-      echo "}"
-    } >> "$bashrc"
-    success "Función shell 'odin' persistida en ~/.bashrc (cd real con 'odin open')"
+  local rc; rc="$(shell_rc)"
+  local func_block
+  func_block="$(cat <<'FUNC'
+odin() {
+  if [ "$1" = "open" ]; then
+    local _out _rc
+    _out="$("$ODIN_HOME"/bin/odin "$@")"; _rc=$?
+    local _cd; _cd="$(printf '%s\n' "$_out" | grep '^cd ' | tail -n 1)"
+    if [ $_rc -eq 0 ] && [ -n "$_cd" ]; then
+      eval "$_cd"
+    else
+      "$ODIN_HOME"/bin/odin "$@"
+    fi
+  else
+    "$ODIN_HOME"/bin/odin "$@"
+  fi
+}
+FUNC
+)"
+  # shellcheck disable=SC2016
+  persist_block "$rc" "$marker" "$func_block"
+  if [ "$rc" != "$bashrc" ]; then
+    persist_block "$bashrc" "$marker" "$func_block"
+  fi
+  ensure_login_profile
+  if ! grep -qF "$marker" "$bashrc" 2>/dev/null && ! grep -qF "$marker" "$rc" 2>/dev/null; then
+    true
+  else
+    success "Función shell 'odin' persistida (cd real con 'odin open')"
   fi
 }
 

@@ -95,10 +95,8 @@ ensure_python() {
       persist_path "$(win_to_posix "$base")" "Odin Python"
       persist_path "$(win_to_posix "$base/Scripts")" "Odin Python Scripts"
       ;;
-    mac|linux)
-      # Use prebuilt if available via uv-like simple route: rely on system package manager is not allowed; fallback to python.org build is complex.
-      # Pragmatic: try python.org tarball build? too heavy. Instead use the official standalone builds (indygreg) pattern is non-trivial.
-      # Minimal pragmatic approach: if system python3 matches, symlink/wrap; else instruct.
+    mac)
+      # Camino rápido: el python3 del sistema ya cumple -> symlink.
       if command -v python3 >/dev/null 2>&1; then
         local sysver; sysver="$(python3 -V 2>&1 | awk '{print $2}' || true)"
         if [[ "$sysver" == "$PYTHON_VERSION"* ]]; then
@@ -110,7 +108,67 @@ ensure_python() {
           success "Python del sistema cumple ($sysver)"; return 0
         fi
       fi
-      error "Instalación automática de Python $PYTHON_VERSION en $PLATFORM no implementada en v1; instalalo y reintentá."; return 1
+      # Instalación puntual desde python.org (build por arquitectura), sin sudo:
+      # el tarball portable deja un árbol con bin/python3 listo para usar.
+      local arch_tag=""
+      case "$ARCH_NORM" in
+        arm64) arch_tag="macosx11.0-arm64" ;;
+        *) arch_tag="macosx10.9-x86_64" ;;
+      esac
+      local py_url="https://www.python.org/ftp/python/${PYTHON_VERSION}/python-${PYTHON_VERSION}-${arch_tag}.tar.gz"
+      local py_tgz="$TOOLS_DIR/python-${PYTHON_VERSION}-${arch_tag}.tar.gz"
+      info "Descargando Python ${PYTHON_VERSION} (${arch_tag}) desde python.org ..."
+      rm -f "$py_tgz" 2>/dev/null || true
+      if ! download "$py_url" "$py_tgz"; then
+        error "No se pudo descargar Python ${PYTHON_VERSION} para ${arch_tag} desde $py_url"
+        return 1
+      fi
+      rm -rf "$dest"; mkdir -p "$dest"
+      # Extraer con ruta relativa: tar de macOS interpreta "C:/" como host si
+      # la ruta es absoluta estilo Windows; acá es POSIX, pero el cuidado no daña.
+      if ! (cd "$dest" && tar -xzf "$py_tgz"); then
+        rm -f "$py_tgz"
+        error "No se pudo extraer Python ${PYTHON_VERSION}."
+        return 1
+      fi
+      rm -f "$py_tgz"
+      # El árbol puede venir como Python.framework o plano: normalizar a bin/.
+      if [ ! -x "$dest/bin/python3" ] && [ -d "$dest/Python.framework" ]; then
+        mkdir -p "$dest/bin"
+        ln -sf "$dest/Python.framework/Versions/Current/bin/python3" "$dest/bin/python3" 2>/dev/null || true
+      fi
+      if [ ! -x "$dest/bin/python3" ] && [ -d "$dest"/python*/bin ]; then
+        local _inner; _inner="$(echo "$dest"/python* | head -n1)"
+        [ -d "$_inner" ] && mv "$_inner"/* "$dest"/ 2>/dev/null || true
+      fi
+      if [ ! -x "$dest/bin/python3" ]; then
+        error "La descarga de Python ${PYTHON_VERSION} no dejó bin/python3 en $dest (layout inesperado)."
+        return 1
+      fi
+      if ! ensure_python_pip "$dest/bin/python3"; then
+        return 1
+      fi
+      "$dest/bin/python3" -m pip install --no-warn-script-location setuptools wheel >/dev/null 2>&1 \
+        || warn "No se pudieron instalar setuptools/wheel en Python $PYTHON_VERSION."
+      cap_mark_version_installed python "$PYTHON_VERSION" 1
+      prepend_path "$current_link/bin"
+      persist_path "$(win_to_posix "$base/bin")" "Odin Python"
+      ;;
+    linux)
+      # En Linux se reutiliza el python3 del sistema si cumple; si no, se
+      # instruye (compilar desde fuentes queda fuera de alcance v1).
+      if command -v python3 >/dev/null 2>&1; then
+        local sysver; sysver="$(python3 -V 2>&1 | awk '{print $2}' || true)"
+        if [[ "$sysver" == "$PYTHON_VERSION"* ]]; then
+          mkdir -p "$dest/bin"
+          ln -sf "$(command -v python3)" "$dest/bin/python3"
+          cap_mark_version_installed python "$sysver" 1
+          prepend_path "$current_link/bin"
+          persist_path "$(win_to_posix "$base/bin")" "Odin Python"
+          success "Python del sistema cumple ($sysver)"; return 0
+        fi
+      fi
+      error "Instalación automática de Python $PYTHON_VERSION en Linux no implementada en v1; instalalo y reintentá."; return 1
       ;;
   esac
   hash -r 2>/dev/null || true

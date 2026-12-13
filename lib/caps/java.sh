@@ -70,12 +70,14 @@ ensure_java() {
   if [ -d "$bin_dir" ]; then
     prepend_path "$current_link/bin"
     persist_path "$(win_to_posix "$base/bin")" "Java"
-    export JAVA_HOME="$(win_to_posix "$base")"
-    local bashrc="$HOME/.bashrc" marker="# odin: JAVA_HOME"
-    if [ -f "$bashrc" ] && ! grep -qF "$marker" "$bashrc"; then
-      { echo ""; echo "$marker"; echo "export JAVA_HOME=\"$(win_to_posix "$base")\""; } >> "$bashrc"
-      success "JAVA_HOME configurado en ~/.bashrc"
+    # En macOS el JDK vivo está en Contents/Home: JAVA_HOME debe apuntar ahí.
+    local java_home="$base"
+    if [ "$PLATFORM" = "mac" ] && [ -d "$dest/Contents/Home/bin" ]; then
+      java_home="$dest/Contents/Home"
     fi
+    export JAVA_HOME="$(win_to_posix "$java_home")"
+    persist_env_var JAVA_HOME "$(win_to_posix "$java_home")" "JAVA_HOME"
+    success "JAVA_HOME configurado ($java_home)"
     hash -r 2>/dev/null || true
     if command -v java >/dev/null 2>&1; then success "Java listo: $(java -version 2>&1 | head -n 1)"
     else warn "Java instalado en $dest pero no quedó en PATH. Revisá $bin_dir"; fi

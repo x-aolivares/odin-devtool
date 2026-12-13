@@ -1,0 +1,69 @@
+name: macOS
+
+# Validación en runners macOS reales (sin dispositivo físico).
+# Informativo por ahora: no bloquea PRs hasta estabilizarlo en verde.
+# Cubre: sintaxis bash 3.2, smoke zsh, install desde cero con ODIN_HOME
+# temporal, resolución de comandos y odin open/readme.
+
+on:
+  push:
+    branches: [master, 'release/**', 'feature/**']
+  pull_request:
+    branches: [master, 'release/**']
+  workflow_dispatch:
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS smoke
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: bash syntax (sistema, compatible 3.2)
+        run: |
+          /bin/bash -n install.sh
+          /bin/bash -n uninstall.sh
+          for f in lib/*.sh lib/caps/*.sh; do /bin/bash -n "$f" || exit 1; done
+
+      - name: smoke instalacion standalone
+        env:
+          ODIN_HOME: ${{ runner.temp }}/odin-home
+        run: |
+          ODIN_NO_RELOAD=1 bash install.sh
+          test -x "${ODIN_HOME}/bin/odin"
+          source "${ODIN_HOME}/state/deps/repos/odin.path" 2>/dev/null || true
+          bash install.sh --version
+          bash install.sh --dependencies
+          bash install.sh --services
+
+      - name: install python/java/node desde cero
+        env:
+          ODIN_HOME: ${{ runner.temp }}/odin-home
+        run: |
+          bash install.sh install --dependencies python:3.14.3,node:24.15.0,java:25
+          python3 --version
+          node -v
+          java -version 2>&1 | head -1
+
+      - name: verificar zsh lee el PATH y la funcion
+        env:
+          ODIN_HOME: ${{ runner.temp }}/odin-home
+        run: |
+          # Terminal.app/zsh por defecto: el bloque debe estar en ~/.zshrc
+          grep -q '# odin: shell-function' ~/.zshrc
+          zsh -c 'source ~/.zshrc; odin --version; python3 --version; node -v'
+
+      - name: open/readme
+        env:
+          ODIN_HOME: ${{ runner.temp }}/odin-home
+        run: |
+          bash install.sh open odin --print
+          bash install.sh readme odin | head -3
+          # switch sin re-descargar
+          bash install.sh install --dependencies python:3.15.3 >/dev/null 2>&1 || true
+          bash install.sh switch --dependencies python:3.14.3
+          python3 --version
