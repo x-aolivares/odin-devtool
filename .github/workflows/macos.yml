@@ -12,9 +12,8 @@ on:
     branches: [master, 'release/**']
   workflow_dispatch:
 
-concurrency:
-  group: macos-${{ github.ref }}
-  cancel-in-progress: true
+# Sin concurrency a propósito: el push + la apertura del PR disparan dos
+# corridas y cancel-in-progress se cancelaba a sí misma (0 pasos, sin log).
 
 jobs:
   macos:
