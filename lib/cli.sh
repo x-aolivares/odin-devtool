@@ -148,7 +148,7 @@ ensure_odin_wrapper() {
       echo "    if [ \$_rc -eq 0 ] && [ -n \"\$_cd\" ]; then"
       echo "      eval \"\$_cd\""
       echo "    else"
-      echo "      \"\$ODIN_HOME\"/bin/odin \"\$@\""
+      echo "      \"$ODIN_HOME\"/bin/odin \"\$@\""
       echo "    fi"
       echo "  else"
       echo "    \"\$ODIN_HOME\"/bin/odin \"\$@\""
