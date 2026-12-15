@@ -16,6 +16,25 @@ ensure_embed_paths() {
   done
 }
 
+ensure_python_build_tools() {
+  # setuptools+wheel son necesarios para builds con --no-build-isolation.
+  # Si el índice corporativo sirve un paquete roto (hash mismatch/0 bytes),
+  # reintenta contra PyPI público.
+  local pyexe="$1"
+  if "$pyexe" -c "import setuptools, wheel" >/dev/null 2>&1; then
+    return 0
+  fi
+  if "$pyexe" -m pip install --no-warn-script-location setuptools wheel >/dev/null 2>&1; then
+    return 0
+  fi
+  warn "Fallo instalando setuptools/wheel desde el índice configurado; reintentando con PyPI público..."
+  if "$pyexe" -m pip install --no-warn-script-location --index-url https://pypi.org/simple setuptools wheel >/dev/null 2>&1; then
+    return 0
+  fi
+  warn "No se pudieron instalar setuptools/wheel en $pyexe (algunos builds van a fallar)."
+  return 1
+}
+
 ensure_python_pip() {
   # $1 = ruta al ejecutable python
   local pyexe="$1"
@@ -54,6 +73,8 @@ ensure_python() {
         error "Python $ver está instalado pero SIN pip; no se registra como OK. (Reintentá o desinstalá la dependencia: odin uninstall python)"
         return 1
       fi
+      # setuptools/wheel pueden faltar si el índice corporativo falló antes.
+      ensure_python_build_tools "$pyexe" || true
       cap_mark_version_installed python "$ver" 1
       success "Python $ver ya instalado (con pip) ($pyexe)"
       prepend_path "$current_link"
@@ -87,8 +108,7 @@ ensure_python() {
       fi
       # El get-pip actual solo instala pip; los builds (setuptools.build_meta)
       # necesitan setuptools+wheel ya presentes en el interprete.
-      "$dest/python.exe" -m pip install --no-warn-script-location setuptools wheel >/dev/null 2>&1 \
-        || warn "No se pudieron instalar setuptools/wheel en Python $PYTHON_VERSION (algunos builds van a fallar)."
+      ensure_python_build_tools "$dest/python.exe" || true
       cap_mark_version_installed python "$PYTHON_VERSION" 1
       prepend_path "$current_link"
       prepend_path "$current_link/Scripts"
