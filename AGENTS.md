@@ -92,8 +92,9 @@ Reglas:
 ## Versioning
 
 La versión de Odín es la constante `ODIN_VERSION` en `install.sh` (la imprime
-`odin --version`). Se sube **una sola vez por release**, antes de mergearla a
-`master`. **Las ramas `feature/*` no tocan la versión.**
+`odin --version`). **Cada cambio que se entrega (cada commit/tarea que aterriza
+en `master`) debe subir la versión** en el mismo cambio. No se acumulan cambios
+sin bump de versión.
 
 | Tipo de cambio | Formato | Rango | Ejemplo |
 |---|---|---|---|
@@ -101,7 +102,7 @@ La versión de Odín es la constante `ODIN_VERSION` en `install.sh` (la imprime
 | Ajuste significativo | `0.x.0` | x: 0–9 | `0.2.0` → `0.3.0` |
 | Nueva funcionalidad mayor | `x.0.0` | x: 0–∞ | `0.2.0` → `1.0.0` |
 
-Si el release agrupa varios cambios, la versión la define el de mayor alcance.
+Si el cambio agrupa varios ajustes, la versión la define el de mayor alcance.
 
 ## Convención de nombres de comandos
 
@@ -137,8 +138,8 @@ When a user requests an adjustment:
    `feature/<CODIGO>-<descripcion>` from `origin/master` and work there.
    (Direct edits on `master` are only for the maintainer's own one-line
    tweaks; the default for every requested change is the feature branch.)
-2. Make the code change (bump `ODIN_VERSION` only when the maintainer asks for
-   a release or a version test; don't bump it on every feature commit).
+2. Make the code change **and bump `ODIN_VERSION` in `install.sh`** (obligatorio
+   en cada cambio; ver [Versioning](#versioning)).
 3. Run the gate: `bash -n install.sh uninstall.sh lib/*.sh lib/caps/*.sh` plus
    the smoke (`--help`, `--list`, `--version`, `--dependencies`, `--services`).
    For a removed/renamed capability, also run a temp-`ODIN_HOME` install test.
@@ -164,9 +165,9 @@ The initiative code goes in the scope of the message — see
 Lo hace el mantenedor (o un agente a pedido suyo) en `master` directo (fase de
 desarrollo actual):
 
-1. Subir `ODIN_VERSION` en `install.sh` según la tabla de [Versioning](#versioning)
-2. Commit: `chore(<CODIGO>): bump versión a X.Y.Z`
-3. `git push origin master` y verificar que el remoto lo tenga
+1. Confirmar que `ODIN_VERSION` en `install.sh` ya fue subida en el cambio (regla:
+   cada cambio sube versión; ver [Versioning](#versioning)).
+2. `git push origin master` y verificar que el remoto lo tenga.
 
 Con flujo completo (para otros colaboradores o cuando lo pida el mantenedor):
 PR de `release/<CODIGO>` → `master` con método de merge `merge`, y su aprobación.
