@@ -96,13 +96,20 @@ La versión de Odín es la constante `ODIN_VERSION` en `install.sh` (la imprime
 en `master`) debe subir la versión** en el mismo cambio. No se acumulan cambios
 sin bump de versión.
 
-| Tipo de cambio | Formato | Rango | Ejemplo |
-|---|---|---|---|
-| Ajuste pequeño (bug fix, tweak) | `0.2.x` | x: 0–9 | `0.2.0` → `0.2.1` |
-| Ajuste significativo | `0.x.0` | x: 0–9 | `0.2.0` → `0.3.0` |
-| Nueva funcionalidad mayor | `x.0.0` | x: 0–∞ | `0.2.0` → `1.0.0` |
+Regla (conteo +1 por cambio entregado, con tope 9 en patch y minor):
+
+- **Patch** (`x.y.Z`, Z: 0–9): ajuste pequeño / bug fix / tweak. Sube de a uno:
+  `0.1.2 → 0.1.3`. Si el patch llega a 9, el siguiente ajuste pequeño rueda al
+  minor: `0.1.9 → 0.2.0`.
+- **Minor** (`x.Y.0`, Y: 0–9): cambio significativo **o disruptivo** (rompe
+  compatibilidad/flujo esperado). Salta directo al siguiente minor (resetea
+  patch), sin recorrer los parches uno a uno: `0.1.2 → 0.2.0`. Si el minor llega
+  a 9, rueda al mayor: `0.9.9 → 1.0.0`.
+- **Major** (`X.0.0`, X: 0–∞): nueva funcionalidad mayor / ruptura grande de
+  producto. Salta directo al siguiente mayor: `0.9.9 → 1.0.0`.
 
 Si el cambio agrupa varios ajustes, la versión la define el de mayor alcance.
+Solo un cambio disruptivo/incompatible justifica saltar patch y subir minor o mayor.
 
 ## Convención de nombres de comandos
 
