@@ -63,7 +63,11 @@ ensure_java() {
   rm -f "$tmp"
   local inner; inner="$(find "$dest" -mindepth 1 -maxdepth 1 -type d | head -n 1 || true)"
   if [ -n "$inner" ] && [ -d "$inner/bin" ]; then
-    local tmpdir="$TOOLS_DIR/.java-tmp"; rm -rf "$tmpdir"; mv "$inner" "$tmpdir"; rm -rf "$dest"; mv "$tmpdir" "$dest"
+    local tmpdir="$TOOLS_DIR/.java-tmp"
+    rm -rf "$tmpdir" || true
+    mv "$inner" "$tmpdir" || { error "No se pudo preparar Java extraído"; return 1; }
+    rm -rf "$dest" || { error "No se pudo limpiar $dest (¿proceso usando Java?)"; rm -rf "$tmpdir"; return 1; }
+    mv "$tmpdir" "$dest" || { error "No se pudo mover Java a $dest"; return 1; }
   fi
   cap_mark_version_installed java "$required_major" 1
   local bin_dir="$dest/bin"

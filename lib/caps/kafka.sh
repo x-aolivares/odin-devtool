@@ -14,9 +14,16 @@ ensure_kafka() {
     info "Instalando Kafka ${KAFKA_VERSION} ..."
     local tmp="$dest/$tgz"
     download "$url" "$tmp" || { error "Falló descarga de Kafka"; return 1; }
-    tar -xzf "$tmp" -C "$dest"
+    tar -xzf "$tmp" -C "$dest" || { error "Falló extracción de Kafka"; rm -f "$tmp"; return 1; }
     local extracted="$dest/kafka_${SCALA_VERSION}-${KAFKA_VERSION}"
-    if [ -d "$extracted" ]; then rm -rf "$kafka_core"; mv "$extracted" "$kafka_core"; fi
+    if [ -d "$extracted" ]; then
+      rm -rf "$kafka_core" || { error "No se pudo limpiar $kafka_core (¿hay un proceso usando Kafka?)"; rm -f "$tmp"; return 1; }
+      mv "$extracted" "$kafka_core" || { error "No se pudo mover Kafka a $kafka_core"; rm -f "$tmp"; return 1; }
+    else
+      error "No se encontró el directorio extraído de Kafka en $dest"
+      rm -f "$tmp"
+      return 1
+    fi
     rm -f "$tmp"
     mkdir -p "$kafka_core/config/kraft"
     if [ -f "$kafka_core/config/server.properties" ] && [ ! -f "$kafka_core/config/kraft/server.properties" ]; then

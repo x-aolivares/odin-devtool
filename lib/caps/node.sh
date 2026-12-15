@@ -36,7 +36,10 @@ ensure_node() {
       else rm -f "$tmp"; error "Necesito unzip o PowerShell para extraer Node"; return 1; fi
       rm -f "$tmp"
       local inner; inner="$(find "$extract" -mindepth 1 -maxdepth 1 -type d | head -n1 || true)"
-      rm -rf "$dest"; mv "$inner" "$dest"; rm -rf "$extract"
+      [ -n "$inner" ] && [ -d "$inner" ] || { error "No se encontró el directorio extraído de Node"; rm -rf "$extract"; return 1; }
+      rm -rf "$dest" || { error "No se pudo limpiar $dest"; rm -rf "$extract"; return 1; }
+      mv "$inner" "$dest" || { error "No se pudo mover Node a $dest"; rm -rf "$extract"; return 1; }
+      rm -rf "$extract"
       cap_mark_version_installed node "$NODE_VERSION" 1
       prepend_path "$current_link"
       persist_path "$(win_to_posix "$base")" "Odin Node"
@@ -50,7 +53,10 @@ ensure_node() {
       rm -rf "$extract"; mkdir -p "$extract"
       tar -xzf "$tmp" -C "$extract"; rm -f "$tmp"
       local inner; inner="$(find "$extract" -mindepth 1 -maxdepth 1 -type d | head -n1 || true)"
-      rm -rf "$dest"; mv "$inner" "$dest"; rm -rf "$extract"
+      [ -n "$inner" ] && [ -d "$inner" ] || { error "No se encontró el directorio extraído de Node"; rm -rf "$extract"; return 1; }
+      rm -rf "$dest" || { error "No se pudo limpiar $dest"; rm -rf "$extract"; return 1; }
+      mv "$inner" "$dest" || { error "No se pudo mover Node a $dest"; rm -rf "$extract"; return 1; }
+      rm -rf "$extract"
       cap_mark_version_installed node "$NODE_VERSION" 1
       prepend_path "$current_link/bin"; persist_path "$(win_to_posix "$base/bin")" "Odin Node"
       ;;
@@ -63,7 +69,10 @@ ensure_node() {
       rm -rf "$extract"; mkdir -p "$extract"
       tar -xJf "$tmp" -C "$extract"; rm -f "$tmp"
       local inner; inner="$(find "$extract" -mindepth 1 -maxdepth 1 -type d | head -n1 || true)"
-      rm -rf "$dest"; mv "$inner" "$dest"; rm -rf "$extract"
+      [ -n "$inner" ] && [ -d "$inner" ] || { error "No se encontró el directorio extraído de Node"; rm -rf "$extract"; return 1; }
+      rm -rf "$dest" || { error "No se pudo limpiar $dest"; rm -rf "$extract"; return 1; }
+      mv "$inner" "$dest" || { error "No se pudo mover Node a $dest"; rm -rf "$extract"; return 1; }
+      rm -rf "$extract"
       cap_mark_version_installed node "$NODE_VERSION" 1
       prepend_path "$current_link/bin"; persist_path "$(win_to_posix "$base/bin")" "Odin Node"
       ;;
