@@ -37,6 +37,10 @@ persist_path() {
 }
 
 # Agrega $1 (ruta POSIX /c/...) al PATH de Usuario de Windows, sin duplicados.
+# Se inserta AL INICIO del PATH de usuario para que gane sobre instalaciones
+# del sistema (ej. Corretto 21 vs Java 25 de Odin). Si ya existe, se mueve al frente.
+# Nota: el PATH de Máquina (System) se evalúa antes que el de Usuario en Windows;
+# si un runtime del sistema sigue ganando, hay que quitarlo del PATH de Máquina.
 # Requiere PowerShell; si no está, solo avisa (el .bashrc ya quedó).
 persist_windows_user_path() {
   local posix_dir="$1" label="$2"
@@ -48,12 +52,14 @@ persist_windows_user_path() {
     \$p = [Environment]::GetEnvironmentVariable('Path', 'User')
     \$parts = @()
     if (\$p) { \$parts = \$p -split ';' | Where-Object { \$_ -ne '' } }
-    if (\$parts -notcontains '$win_dir') {
-      [Environment]::SetEnvironmentVariable('Path', ((\$parts + '$win_dir') -join ';'), 'User')
+    \$filtered = @(\$parts | Where-Object { \$_.ToLowerInvariant() -ne '$win_dir'.ToLowerInvariant() })
+    \$new = (@('$win_dir') + \$filtered) -join ';'
+    if (\$new -ne (\$parts -join ';')) {
+      [Environment]::SetEnvironmentVariable('Path', \$new, 'User')
       Write-Output 'added'
     } else { Write-Output 'present' }
   " 2>/dev/null | grep -q '^added$'; then
-    success "PATH de Usuario de Windows actualizado ($label): $win_dir"
+    success "PATH de Usuario de Windows actualizado (prepend, $label): $win_dir"
   fi
 }
 
