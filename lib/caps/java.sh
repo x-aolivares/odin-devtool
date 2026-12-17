@@ -16,6 +16,7 @@ ensure_java() {
         cap_mark_version_installed java "$required_major" 1
         success "Java ${ver} ya instalado por Odin ($dest)"
         prepend_path "$current_link/bin"
+        export JAVA_HOME="$(win_to_posix "$current_link")"
         return 0
         ;;
     esac
@@ -74,11 +75,23 @@ ensure_java() {
   if [ -d "$bin_dir" ]; then
     prepend_path "$current_link/bin"
     persist_path "$(win_to_posix "$base/bin")" "Java"
-    export JAVA_HOME="$(win_to_posix "$base")"
+    # JAVA_HOME debe apuntar al JDK real (contiene bin/java), no al raíz del layout.
+    local java_home_target="$current_link"
+    export JAVA_HOME="$(win_to_posix "$java_home_target")"
     local bashrc="$HOME/.bashrc" marker="# odin: JAVA_HOME"
-    if [ -f "$bashrc" ] && ! grep -qF "$marker" "$bashrc"; then
-      { echo ""; echo "$marker"; echo "export JAVA_HOME=\"$(win_to_posix "$base")\""; } >> "$bashrc"
-      success "JAVA_HOME configurado en ~/.bashrc"
+    if [ -f "$bashrc" ]; then
+      if ! grep -qF "$marker" "$bashrc"; then
+        { echo ""; echo "$marker"; echo "export JAVA_HOME=\"$(win_to_posix "$java_home_target")\""; } >> "$bashrc"
+        success "JAVA_HOME configurado en ~/.bashrc"
+      else
+        # Actualiza valor si el bloque existente apunta al raíz viejo (sin bin/java).
+        local _tmp_bashrc
+        _tmp_bashrc="$(mktemp "${bashrc}.XXXXXX" 2>/dev/null || echo "${bashrc}.tmp")"
+        awk -v marker="$marker" -v val="export JAVA_HOME=\"$(win_to_posix "$java_home_target")\"" '
+          $0==marker { print; getline; if ($0 ~ /^export JAVA_HOME=/) { print val } else { print val; print } ; next }
+          { print }
+        ' "$bashrc" > "$_tmp_bashrc" && mv "$_tmp_bashrc" "$bashrc"
+      fi
     fi
     hash -r 2>/dev/null || true
     if command -v java >/dev/null 2>&1; then success "Java listo: $(java -version 2>&1 | head -n 1)"

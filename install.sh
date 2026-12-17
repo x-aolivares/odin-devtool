@@ -21,7 +21,7 @@
 #                      con los mismos argumentos (toolchain + módulos nuevos)
 set -uo pipefail
 
-ODIN_VERSION="0.1.3"
+ODIN_VERSION="0.1.4"
 ODIN_INSTALL_URL="${ODIN_INSTALL_URL:-https://raw.githubusercontent.com/x-aolivares/odin-devtool/master/install.sh}"
 
 ODIN_HOME_DEFAULT="$HOME/.odin"
@@ -189,6 +189,7 @@ README_OPEN=0
 DO_OPEN=0
 OPEN_PROJECT="odin"
 OPEN_PRINT=0
+OPEN_PATH="" 
 declare -a NEEDS=()
 declare -a NEED_VERSIONS=()
 
@@ -270,10 +271,12 @@ while [ $# -gt 0 ]; do
     open)
       DO_OPEN=1
       shift
-      # odin open [proyecto] [--print]  (proyecto default: odin)
+      # odin open [proyecto] [--print] [--path <ruta>]  (proyecto default: odin)
       while [ $# -gt 0 ]; do
         case "$1" in
           --print) OPEN_PRINT=1; shift ;;
+          --path) OPEN_PATH="${2:-}"; shift 2 ;;
+          --path=*) OPEN_PATH="${1#*=}"; shift ;;
           odin|odin-devtool|horus|horus-devtool|ares|ares-devtool)
             OPEN_PROJECT="$(normalize_project "$1")"; shift ;;
           --remote) shift ;;  # ya refrescado arriba
@@ -434,14 +437,21 @@ main() {
     exit $?
   fi
 
-  # `odin open [proyecto] [--print]`: navega al repo clonado (cd vía la
-  # función de shell del wrapper; acá solo se imprime la orden o la ruta).
+  # `odin open [proyecto] [--print] [--path <ruta>]`: navega al repo clonado.
   if [ "$DO_OPEN" -eq 1 ]; then
     ensure_odin_wrapper
     if [ "$OPEN_PRINT" -eq 1 ]; then
-      open_repo "$OPEN_PROJECT" "--print"
+      if [ -n "$OPEN_PATH" ]; then
+        open_repo "$OPEN_PROJECT" --print --path "$OPEN_PATH"
+      else
+        open_repo "$OPEN_PROJECT" --print
+      fi
     else
-      open_repo "$OPEN_PROJECT"
+      if [ -n "$OPEN_PATH" ]; then
+        open_repo "$OPEN_PROJECT" --path "$OPEN_PATH"
+      else
+        open_repo "$OPEN_PROJECT"
+      fi
     fi
     exit $?
   fi

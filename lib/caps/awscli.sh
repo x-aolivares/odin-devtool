@@ -36,7 +36,10 @@ ensure_awscli() {
     fi
   fi
   info "Instalando AWS CLI (pip, usuario) ..."
-  "$py" -m pip install --upgrade "$spec" || { error "No se pudo instalar awscli"; return 1; }
+  local _pip_index="${ODIN_PIP_INDEX_URL-${PIP_INDEX_URL-https://pypi.org/simple}}"
+  local -a _pip_idx_args=()
+  [ -n "$_pip_index" ] && _pip_idx_args+=(--index-url "$_pip_index")
+  "$py" -m pip install --upgrade "${_pip_idx_args[@]}" "$spec" || { error "No se pudo instalar awscli"; return 1; }
   # El entrypoint `aws` queda en el Scripts/bin del Python usado: sin esto,
   # la verificación de abajo no lo encuentra en esta sesión.
   local _pydir; _pydir="$(dirname "$py")"

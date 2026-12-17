@@ -1,5 +1,5 @@
 # --- Registry de repos (dónde quedó clonado cada proyecto) ------------------
-# Fuente única: ~/.odin/state/repos/<proyecto>.path (una ruta por línea).
+# Fuente única: ~/.odin/state/deps/repos/<proyecto>.path (una ruta por línea).
 # Lo escribe cada install al resolver su repo; `odin open` lo lee y valida
 # que la ruta siga existiendo antes de usarla. Nada de archivos repartidos
 # por proyecto (~/.horus/repo-path, ~/.ares/...): un solo lugar, un formato.
@@ -76,9 +76,24 @@ find_repo_candidate() {
     "$(dirname "$PWD")"
     "$HOME"
     "$HOME/tools"
-    "/c/Development/tools"
-    "/c/Development"
   )
+  # Raíces configurables (separadas por ':' o ';') y del entorno Codespace.
+  local _roots="${ODIN_REPOS_ROOTS:-}"
+  if [ -n "${CODESPACE_VSCODE_FOLDER:-}" ]; then
+    _roots="${_roots:+$_roots:}${CODESPACE_VSCODE_FOLDER}:$(dirname "$CODESPACE_VSCODE_FOLDER")"
+  fi
+  [ -d "/workspaces" ] && _roots="${_roots:+$_roots:}/workspaces"
+  # Compat Windows/local (solo si existen).
+  [ -d "/c/Development/tools" ] && _roots="${_roots:+$_roots:}/c/Development/tools"
+  [ -d "/c/Development" ] && _roots="${_roots:+$_roots:}/c/Development"
+  if [ -n "$_roots" ]; then
+    local _r
+    local IFS=':;'
+    for _r in $_roots; do
+      [ -n "$_r" ] && bases+=("$_r")
+    done
+    unset IFS
+  fi
   local b
   for b in "${bases[@]}"; do
     case "$proj" in
@@ -153,22 +168,44 @@ show_readme() {
 }
 
 # Abre (navega a) el repo de un proyecto.
-# $1 = proyecto (odin|horus|ares, default odin), $2 = --print (solo imprimir).
+# Uso: open_repo <proyecto> [--print] [--path <ruta>]
+#   --path <ruta>  registra la ruta indicada y la usa (útil en Codespace / layout no estándar).
 # Retorno: 0 ok, 1 no encontrado/no clonado, 2 proyecto desconocido.
 open_repo() {
-  local proj="${1:-odin}" print_only="${2:-}"
+  local proj="${1:-odin}"
+  shift || true
+  local print_only="" explicit_path=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --print) print_only="--print"; shift ;;
+      --path)
+        explicit_path="${2:-}"; shift 2 || true ;;
+      --path=*) explicit_path="${1#*=}"; shift ;;
+      *) shift ;;
+    esac
+  done
+
   proj="$(normalize_project "$proj")"
   if [ -z "$proj" ]; then
-    error "Proyecto desconocido: '${1:-}' (conocidos: $KNOWN_PROJECTS)"
+    error "Proyecto desconocido: '${proj:-}' (conocidos: $KNOWN_PROJECTS)"
     return 2
   fi
 
-  local dir
-  dir="$(resolve_repo_path "$proj")"
+  local dir=""
+  if [ -n "$explicit_path" ]; then
+    if [ ! -d "$explicit_path" ]; then
+      error "La ruta indicada no existe: $explicit_path"
+      return 1
+    fi
+    register_repo "$proj" "$explicit_path"
+    dir="$(registered_repo "$proj")"
+  else
+    dir="$(resolve_repo_path "$proj")"
+  fi
 
   if [ -z "$dir" ]; then
     local url; url="$(project_repo_url "$proj")"
-    warn "El repo de '$proj' no está clonado todavía (buscado en: registro, \$PWD, padre, ~/tools, /c/Development/tools)."
+    warn "El repo de '$proj' no está clonado todavía (buscado en: registro, \$PWD, padre, ~/tools, \$CODESPACE_VSCODE_FOLDER, /workspaces, \$ODIN_REPOS_ROOTS)."
     # Ofrecer clonar en el directorio actual si es interactivo.
     if [ "$print_only" != "--print" ] && [ -t 0 ] && [ -t 1 ]; then
       local dest="$PWD/${proj}-devtool"
@@ -193,6 +230,7 @@ open_repo() {
       esac
     else
       warn "Para clonarlo: git clone $url"
+      warn "O registralo manualmente: odin open $proj --path <ruta>"
       return 1
     fi
   fi

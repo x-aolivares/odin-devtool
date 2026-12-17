@@ -17,8 +17,9 @@ Uso:
   odin uninstall --services horus-devtool,ares-devtool
   odin uninstall --service horus-devtool
   odin uninstall odin [--purge]
-  odin open [proyecto]          # odin | horus | ares (default: odin)
-  odin open horus --print       # solo imprime la ruta
+  odin open [proyecto] [--path <ruta>]  # odin | horus | ares (default: odin)
+  odin open horus --print               # solo imprime la ruta
+  odin open horus --path /workspaces/horus-devtool  # registra ruta explícita
   odin readme [proyecto]        # ver el README del proyecto (centralizado)
   odin readme horus --open      # abrirlo en el navegador
   odin --dependencies

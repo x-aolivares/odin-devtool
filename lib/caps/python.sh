@@ -2,6 +2,33 @@
 cap_version_python() { echo "$PYTHON_VERSION"; }
 cap_path_python()    { echo "$TOOLS_DIR/python"; }
 
+# Política de índice pip (centralizada). Por defecto PyPI público para evitar
+# índices corporativos que sirven artefactos corruptos (ej. setuptools 0 bytes).
+odin_pip_index_args() {
+  # Imprime args de índice para pip (se usan sin comillas en invocaciones simples).
+  local idx="${ODIN_PIP_INDEX_URL-${PIP_INDEX_URL-https://pypi.org/simple}}"
+  if [ -n "$idx" ]; then
+    printf '%s
+' "--index-url" "$idx"
+  fi
+}
+
+odin_pip_install() {
+  # $1 = python exe, resto = paquetes/args de pip install
+  local pyexe="$1"; shift
+  local idx="${ODIN_PIP_INDEX_URL-${PIP_INDEX_URL-https://pypi.org/simple}}"
+  local -a args=( -m pip install --no-warn-script-location )
+  [ -n "$idx" ] && args+=( --index-url "$idx" )
+  # Solo heredar extra-index si el usuario lo pidió explícitamente.
+  if [ -n "${ODIN_PIP_EXTRA_INDEX_URL:-}" ]; then
+    args+=( --extra-index-url "$ODIN_PIP_EXTRA_INDEX_URL" )
+  elif [ -n "${PIP_EXTRA_INDEX_URL:-}" ] && [ -n "${ODIN_PIP_INDEX_URL:-}" ]; then
+    # Respeta PIP_EXTRA_INDEX_URL solo cuando se configuró ODIN_PIP_INDEX_URL explícitamente.
+    args+=( --extra-index-url "$PIP_EXTRA_INDEX_URL" )
+  fi
+  "$pyexe" "${args[@]}" "$@"
+}
+
 # Deja pip utilizable en un Python embed ya extraído. El embed reciente
 # (3.15+) ya no lo trae: se instala con get-pip.py del propio intérprete.
 # Retorna 0 solo si `python -m pip --version` responde al final.
@@ -18,16 +45,15 @@ ensure_embed_paths() {
 
 ensure_python_build_tools() {
   # setuptools+wheel son necesarios para builds con --no-build-isolation.
-  # Si el índice corporativo sirve un paquete roto (hash mismatch/0 bytes),
-  # reintenta contra PyPI público.
+  # Política por defecto: PyPI público (evita artefactos corruptos en índices corporativos).
   local pyexe="$1"
   if "$pyexe" -c "import setuptools, wheel" >/dev/null 2>&1; then
     return 0
   fi
-  if "$pyexe" -m pip install --no-warn-script-location setuptools wheel >/dev/null 2>&1; then
+  if odin_pip_install "$pyexe" setuptools wheel >/dev/null 2>&1; then
     return 0
   fi
-  warn "Fallo instalando setuptools/wheel desde el índice configurado; reintentando con PyPI público..."
+  warn "Fallo instalando setuptools/wheel con la política configurada; reintentando con PyPI público..."
   if "$pyexe" -m pip install --no-warn-script-location --index-url https://pypi.org/simple setuptools wheel >/dev/null 2>&1; then
     return 0
   fi
@@ -116,21 +142,78 @@ ensure_python() {
       persist_path "$(win_to_posix "$base/Scripts")" "Odin Python Scripts"
       ;;
     mac|linux)
-      # Use prebuilt if available via uv-like simple route: rely on system package manager is not allowed; fallback to python.org build is complex.
-      # Pragmatic: try python.org tarball build? too heavy. Instead use the official standalone builds (indygreg) pattern is non-trivial.
-      # Minimal pragmatic approach: if system python3 matches, symlink/wrap; else instruct.
-      if command -v python3 >/dev/null 2>&1; then
-        local sysver; sysver="$(python3 -V 2>&1 | awk '{print $2}' || true)"
-        if [[ "$sysver" == "$PYTHON_VERSION"* ]]; then
-          mkdir -p "$dest/bin"
-          ln -sf "$(command -v python3)" "$dest/bin/python3"
-          cap_mark_version_installed python "$sysver" 1
-          prepend_path "$current_link/bin"
-          persist_path "$(win_to_posix "$base/bin")" "Odin Python"
-          success "Python del sistema cumple ($sysver)"; return 0
+      # 1) Python del sistema/PATH que cumple exactamente.
+      local _cand _ver
+      for _cand in python3 python3.14 python; do
+        if command -v "$_cand" >/dev/null 2>&1; then
+          _ver="$("$_cand" -V 2>&1 | awk '{print $2}' || true)"
+          if [[ "$_ver" == "$PYTHON_VERSION"* ]]; then
+            mkdir -p "$dest/bin"
+            ln -sf "$(command -v "$_cand")" "$dest/bin/python3"
+            [ -x "$dest/bin/python3" ] || cp "$(command -v "$_cand")" "$dest/bin/python3"
+            ln -sf "python3" "$dest/bin/python" 2>/dev/null || true
+            cap_mark_version_installed python "$_ver" 1
+            prepend_path "$current_link/bin"
+            persist_path "$(win_to_posix "$base/bin")" "Odin Python"
+            success "Python del sistema cumple ($_ver)"
+            return 0
+          fi
+        fi
+      done
+      # 2) Instalaciones gestionadas por uv (python-build-standalone), comunes en Codespaces.
+      local _uvpy
+      for _uvpy in \
+        "$HOME/.local/share/uv/python"/cpython-"${PYTHON_VERSION}"-*/bin/python3 \
+        "$HOME/.local/share/uv/python"/cpython-"${PYTHON_VERSION%.*}"*-*/bin/python3; do
+        if [ -x "$_uvpy" ]; then
+          _ver="$("$_uvpy" -V 2>&1 | awk '{print $2}' || true)"
+          if [[ "$_ver" == "$PYTHON_VERSION"* ]]; then
+            mkdir -p "$dest/bin"
+            ln -sf "$_uvpy" "$dest/bin/python3"
+            ln -sf "python3" "$dest/bin/python" 2>/dev/null || true
+            cap_mark_version_installed python "$_ver" 1
+            prepend_path "$current_link/bin"
+            persist_path "$(win_to_posix "$base/bin")" "Odin Python"
+            success "Python (uv) cumple ($_ver): $_uvpy"
+            return 0
+          fi
+        fi
+      done
+      # 3) Intentar instalar con uv si está disponible.
+      if command -v uv >/dev/null 2>&1; then
+        info "Instalando Python $PYTHON_VERSION con uv ..."
+        if uv python install "$PYTHON_VERSION" >/dev/null 2>&1; then
+          _uvpy="$(uv python find "$PYTHON_VERSION" 2>/dev/null || true)"
+          if [ -n "$_uvpy" ] && [ -x "$_uvpy" ]; then
+            _ver="$("$_uvpy" -V 2>&1 | awk '{print $2}' || true)"
+            mkdir -p "$dest/bin"
+            ln -sf "$_uvpy" "$dest/bin/python3"
+            ln -sf "python3" "$dest/bin/python" 2>/dev/null || true
+            cap_mark_version_installed python "${_ver:-$PYTHON_VERSION}" 1
+            prepend_path "$current_link/bin"
+            persist_path "$(win_to_posix "$base/bin")" "Odin Python"
+            success "Python $PYTHON_VERSION instalado via uv ($_uvpy)"
+            return 0
+          fi
         fi
       fi
-      error "Instalación automática de Python $PYTHON_VERSION en $PLATFORM no implementada en v1; instalalo y reintentá."; return 1
+      # 4) Último recurso: aceptar python3 del sistema si coincide en major.minor (con aviso).
+      if command -v python3 >/dev/null 2>&1; then
+        _ver="$(python3 -V 2>&1 | awk '{print $2}' || true)"
+        if [[ "$_ver" == "${PYTHON_VERSION%.*}"* ]]; then
+          warn "No se encontró Python $PYTHON_VERSION exacto; se usa python3 del sistema ($_ver, misma minor)."
+          mkdir -p "$dest/bin"
+          ln -sf "$(command -v python3)" "$dest/bin/python3"
+          ln -sf "python3" "$dest/bin/python" 2>/dev/null || true
+          cap_mark_version_installed python "$_ver" 1
+          prepend_path "$current_link/bin"
+          persist_path "$(win_to_posix "$base/bin")" "Odin Python"
+          success "Python del sistema aceptado ($_ver)"
+          return 0
+        fi
+      fi
+      error "No pude instalar Python $PYTHON_VERSION en $PLATFORM automáticamente. Instalalo (ej. 'uv python install $PYTHON_VERSION') y reintentá."
+      return 1
       ;;
   esac
   hash -r 2>/dev/null || true
