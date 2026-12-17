@@ -129,6 +129,33 @@ ensure_odin_wrapper() {
     printf '%s\n' 'exec bash <(curl -fsSL --ssl-no-revoke "${_auth[@]}" "$ODIN_INSTALL_URL") "$@"'
   } > "$wrapper"
   chmod +x "$wrapper" 2>/dev/null || true
+  # Shim para Windows (PowerShell/CMD): permite ejecutar `odin ...` fuera de Git Bash.
+  # Nota: `odin open` (cd en la sesión) solo funciona completo en bash (función abajo).
+  if [ "$PLATFORM" = "windows" ]; then
+    local wrapper_cmd="$ODIN_HOME/bin/odin.cmd"
+    {
+      printf '%s
+' '@echo off'
+      printf '%s
+' 'setlocal'
+      printf '%s
+' 'set "ODIN_SH=%USERPROFILE%\.odin\bin\odin"'
+      printf '%s
+' 'where bash >nul 2>nul'
+      printf '%s
+' 'if %errorlevel%==0 ('
+      printf '%s
+' '  bash "%ODIN_SH%" %*'
+      printf '%s
+' '  exit /b %errorlevel%'
+      printf '%s
+' ')'
+      printf '%s
+' 'echo [odin] No se encontro bash en PATH. Instala Git for Windows o ejecuta desde Git Bash. 1>&2'
+      printf '%s
+' 'exit /b 1'
+    } > "$wrapper_cmd"
+  fi
   prepend_path "$(win_to_posix "$bin_dir")"
   persist_path "$(win_to_posix "$bin_dir")" "bin"
 
