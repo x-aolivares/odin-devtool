@@ -164,27 +164,41 @@ ensure_odin_wrapper() {
   # captura la salida de `open` sin --print y la evalúa si es un cd).
   local bashrc="$HOME/.bashrc" marker="# odin: shell-function"
   [ -f "$bashrc" ] || touch "$bashrc"
+  # La ruta va HORNEADA (absoluta) en las tres ramas: el else usaba
+  # "$ODIN_HOME" sin exportar y en una shell nueva eso era /bin/odin.
+  local _fn_tmp; _fn_tmp="$(mktemp "${bashrc}.odinfn.XXXXXX")"
+  {
+    echo 'odin() {'
+    echo "  if [ \"\$1\" = \"open\" ]; then"
+    echo "    local _out _rc"
+    echo "    _out=\"\$(\"$ODIN_HOME\"/bin/odin \"\$@\")\"; _rc=\$?"
+    echo "    local _cd; _cd=\"\$(printf '%s\\n' \"\$_out\" | grep '^cd ' | tail -n 1)\""
+    echo "    if [ \$_rc -eq 0 ] && [ -n \"\$_cd\" ]; then"
+    echo "      eval \"\$_cd\""
+    echo "    else"
+    echo "      \"$ODIN_HOME\"/bin/odin \"\$@\""
+    echo "    fi"
+    echo "  else"
+    echo "    \"$ODIN_HOME\"/bin/odin \"\$@\""
+    echo "  fi"
+    echo "}"
+  } > "$_fn_tmp"
   if ! grep -qF "$marker" "$bashrc"; then
-    {
-      echo ""
-      echo "$marker"
-      echo 'odin() {'
-      echo "  if [ \"\$1\" = \"open\" ]; then"
-      echo "    local _out _rc"
-      echo "    _out=\"\$(\"$ODIN_HOME\"/bin/odin \"\$@\")\"; _rc=\$?"
-      echo "    local _cd; _cd=\"\$(printf '%s\\n' \"\$_out\" | grep '^cd ' | tail -n 1)\""
-      echo "    if [ \$_rc -eq 0 ] && [ -n \"\$_cd\" ]; then"
-      echo "      eval \"\$_cd\""
-      echo "    else"
-      echo "      \"$ODIN_HOME\"/bin/odin \"\$@\""
-      echo "    fi"
-      echo "  else"
-      echo "    \"\$ODIN_HOME\"/bin/odin \"\$@\""
-      echo "  fi"
-      echo "}"
-    } >> "$bashrc"
+    { echo ""; echo "$marker"; cat "$_fn_tmp"; } >> "$bashrc"
     success "Función shell 'odin' persistida en ~/.bashrc (cd real con 'odin open')"
+  else
+    # Reemplaza el bloque existente (máquinas con la versión rota): desde el
+    # marcador hasta su `}` de cierre se cambia por el recién generado.
+    local _fn_out; _fn_out="$(mktemp "${bashrc}.odinfnout.XXXXXX")"
+    awk -v repl="$_fn_tmp" -v marker="$marker" '
+      inblock && /^}/ { inblock=0; next }
+      inblock { next }
+      $0 == marker { print; line=""; while ((getline line < repl) > 0) print line; inblock=1; next }
+      { print }
+    ' "$bashrc" > "$_fn_out" && mv "$_fn_out" "$bashrc"
+    success "Función shell 'odin' actualizada en ~/.bashrc"
   fi
+  rm -f "$_fn_tmp"
 }
 
 list_dependencies() {
