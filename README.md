@@ -12,6 +12,16 @@ bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/
 
 Eso genera `~/.odin/bin/odin`, lo deja en el PATH y abre una shell nueva ya lista para `odin --version`, `odin --dependencies`, `odin --services` y `odin install …` — sin `source ~/.bashrc` manual ni clonar el repo. (Con `ODIN_NO_RELOAD=1` no abre la shell nueva.)
 
+Para actualizar solo el comando (wrapper, `odin.cmd` y función de shell) desde master, sin tocar dependencias instaladas:
+
+```bash
+odin update
+```
+
+**PATH en dos mundos:** cada dependencia instalada se habilita en Git Bash (`~/.bashrc`) **y** en el PATH de Usuario de Windows (PowerShell/CMD/IntelliJ/VS Code), siempre al frente y apuntando a `tools/<dep>/current/...` — así la versión de Odín gana sobre runtimes del sistema. `JAVA_HOME`/`MAVEN_HOME` también se fijan como variables de Usuario de Windows (las apps abiertas deben reiniciarse para tomarlas). En Node, Odín retira los shims `.ps1` (`npm.ps1`/`npx.ps1`) del Node gestionado: PowerShell los resuelve antes que los `.cmd` y la Execution Policy los bloquea; con los `.cmd` todo corre sin tocar esa policy.
+
+**Respaldo de instalaciones del sistema:** antes de instalar una dependencia, Odín busca una instalación previa fuera de Odín (PATH de sesión, PATH de Usuario/Máquina de Windows, ubicaciones conocidas, `JAVA_HOME`/`MAVEN_HOME`). Si existe, avisa y la respalda en `~/.odin/state/deps/external/<cap>.env`. Esa instalación previa se **rehabilita automáticamente** cuando la dependencia se desinstala (GC) o al desinstalar Odín completo: vuelve al PATH de Windows y a Git Bash (bloques `# odin-restore:` en `~/.bashrc`, que sobreviven a Odín a propósito).
+
 Los runtimes se instalan aparte, con `--need` (lo hacen Horus/Ares al instalarse, o a mano):
 
 ```bash
@@ -50,13 +60,16 @@ bash <(curl -fsSL --ssl-no-revoke https://raw.githubusercontent.com/x-aolivares/
 
 - Desde fuera del repo, elimina también el clon; dentro del repo, no toca el código fuente.
 - Sin `--purge` conserva `~/.odin/tools` y `state/` (liberalos primero con `odin uninstall …`). Con `--purge` los elimina también.
+- La baja limpia es **Horus/Ares primero, Odín al final**: Odín avisa si quedan proyectos registrados sobre él. Al desinstalar, se barren del PATH de Usuario de Windows **solo las entradas de este `ODIN_HOME`** (nunca las de otra instalación), se quitan `JAVA_HOME`/`MAVEN_HOME` de Usuario si apuntan a Odín, y se rehabilitan las instalaciones del sistema respaldadas (ver arriba).
 
 ## Qué hace
 
 - Instala runtimes/dependencias a nivel usuario en `~/.odin/tools/`.
 - Mantiene un registry de consumidores por dependencia en `~/.odin/state/deps/*.json|.state`.
-- No borra una dependencia mientras algún consumidor la siga usando.
+- No borra una dependencia mientras algún consumidor la siga usando. Las dependencias "en paquete" dentro de otro runtime (`awscli` en Python, `npm`/`angular` en Node) solo desinstalan su paquete: nunca borran el directorio del runtime compartido.
 - Define versiones objetivo (source of truth) en `toolchain.env`.
+- Persiste el PATH en Git Bash **y** en el PATH de Usuario de Windows (delante, vía `current/`), y `JAVA_HOME`/`MAVEN_HOME` en ambos mundos. Horus/Ares no persisten PATH de Odín por su cuenta: Odín es la única verdad de dependencias.
+- Respalda instalaciones previas del sistema y las rehabilita al desinstalar (ver "Respaldo de instalaciones del sistema").
 
 ## Qué instala
 
@@ -82,6 +95,9 @@ odin install python:3.15.3,awscli:1.48.15
 
 # Cambiar la versión activa SIN descargar (reutiliza lo ya instalado)
 odin switch --dependencies python:3.14.3
+
+# Actualizar solo el comando odin (wrapper/shims/función) desde master
+odin update
 
 # Desinstalar dependencias instaladas a mano (consumidor 'user')
 odin uninstall python
@@ -159,7 +175,8 @@ install.sh               # entrypoint: args + loader de módulos + main
 lib/
   common.sh              # colores/info/success/warn/error + plataforma
   toolchain.sh           # versiones: toolchain.env, pin local, ODIN_*, cap:versión
-  path.sh                # win_to_posix, prepend/persist PATH, download()
+  path.sh                # win_to_posix, prepend/persist PATH (bashrc + Windows), download()
+  external.sh            # detección/respaldo/restauración de instalaciones del sistema
   registry.sh            # ~/.odin/state/deps/*.state (consumidores + versiones)
   caps/
     python.sh  node.sh (incluye npm+angular)  java.sh  maven.sh
