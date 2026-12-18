@@ -98,12 +98,95 @@ remove_odin_bashrc_blocks() {
   success "Bloques de Odín eliminados de ~/.bashrc"
 }
 
+# --- Windows User PATH/env (espejo mínimo de lib/path.sh) -------------------
+# Este script corre solo (one-liner): no carga lib/. Acá va la versión
+# standalone de: barrer entradas de Odín del PATH de Usuario, quitar
+# JAVA_HOME/MAVEN_HOME de Usuario que apunten a Odín, y rehabilitar las
+# instalaciones del sistema respaldadas en $ODIN_HOME/state/external/.
+_win_from_posix() {
+  cygpath -w "$1" 2>/dev/null || printf '%s' "$1" | sed -E 's#^/([A-Za-z])/#\U\1:\\#; s#/#\\#g'
+}
+
+sweep_windows_user_path() {
+  command -v powershell.exe >/dev/null 2>&1 || return 0
+  powershell.exe -NoProfile -Command "
+    \$p = [Environment]::GetEnvironmentVariable('Path', 'User')
+    if (\$p) {
+      \$parts = \$p -split ';' | Where-Object { \$_ -ne '' -and \$_ -notlike '*\.odin\*' }
+      [Environment]::SetEnvironmentVariable('Path', (\$parts -join ';'), 'User')
+    }
+  " >/dev/null 2>&1 || true
+  local n
+  for n in JAVA_HOME MAVEN_HOME; do
+    unset_windows_user_env_if_odin "$n"
+  done
+}
+
+unset_windows_user_env_if_odin() {
+  local name="$1" win_home
+  command -v powershell.exe >/dev/null 2>&1 || return 0
+  win_home="$(_win_from_posix "$ODIN_HOME")" || return 0
+  [ -n "$win_home" ] || return 0
+  powershell.exe -NoProfile -Command "
+    \$cur = [Environment]::GetEnvironmentVariable('$name', 'User')
+    if (\$cur -and (\$cur -eq '$win_home' -or \$cur.StartsWith('$win_home\\'))) {
+      [Environment]::SetEnvironmentVariable('$name', \$null, 'User')
+    }
+  " >/dev/null 2>&1 || true
+}
+
+# Rehabilita el respaldo externo de UNA capacidad (o todas si no hay arg).
+restore_external_backup_standalone() {
+  local ext_dir="$ODIN_HOME/state/external" f cap line val key restored=0
+  [ -d "$ext_dir" ] || return 1
+  for f in "$ext_dir"/*.env; do
+    [ -f "$f" ] || continue
+    cap="$(basename "$f" .env)"
+    local marker="# odin-restore: $cap" bashrc="$HOME/.bashrc"
+    touch "$bashrc" 2>/dev/null || true
+    grep -qF "$marker" "$bashrc" 2>/dev/null || printf '\n%s\n# Restaurado por Odín al desinstalar: instalación del sistema previa a Odín\n' "$marker" >> "$bashrc"
+    while IFS= read -r line; do
+      case "$line" in
+        dir=*)
+          val="${line#dir=}"; [ -n "$val" ] && [ -d "$val" ] || continue
+          if command -v powershell.exe >/dev/null 2>&1; then
+            local win_dir; win_dir="$(_win_from_posix "$val")"
+            powershell.exe -NoProfile -Command "
+              \$p = [Environment]::GetEnvironmentVariable('Path', 'User')
+              \$parts = @(); if (\$p) { \$parts = \$p -split ';' | Where-Object { \$_ -ne '' } }
+              \$filtered = @(\$parts | Where-Object { \$_.ToLowerInvariant() -ne '$win_dir'.ToLowerInvariant() })
+              [Environment]::SetEnvironmentVariable('Path', ((@('$win_dir') + \$filtered) -join ';'), 'User')
+            " >/dev/null 2>&1 || true
+          fi
+          grep -qF "export PATH=\"$val:" "$bashrc" 2>/dev/null || echo "export PATH=\"$val:\$PATH\"" >> "$bashrc"
+          restored=1 ;;
+        env:*)
+          key="${line#env:}"; key="${key%%=*}"; val="${line#*=}"
+          [ -n "$key" ] && [ -n "$val" ] && [ -d "$val" ] || continue
+          if command -v powershell.exe >/dev/null 2>&1; then
+            local win_val; win_val="$(_win_from_posix "$val")"
+            powershell.exe -NoProfile -Command "[Environment]::SetEnvironmentVariable('$key', '$win_val', 'User')" >/dev/null 2>&1 || true
+          fi
+          grep -qE "^export ${key}=" "$bashrc" 2>/dev/null || echo "export ${key}=\"$val\"" >> "$bashrc"
+          restored=1 ;;
+      esac
+    done < "$f"
+    [ "$restored" = "1" ] && success "[odin] Instalación del sistema de '$cap' rehabilitada (respaldo: $f)"
+  done
+}
+
 uninstall_odin_command() {
   info "[odin] Desinstalando el comando 'odin' ..."
   rm -f "$ODIN_HOME/bin/odin"
   rmdir "$ODIN_HOME/bin" 2>/dev/null || true
   success "[odin] Comando 'odin' eliminado ($ODIN_HOME/bin/odin)"
+  # Windows: fuera TODA entrada de Odín del PATH de Usuario (antes solo se
+  # limpiaba ~/.bashrc y PowerShell/apps seguían resolviendo a Odín).
+  sweep_windows_user_path
   remove_odin_bashrc_blocks
+  # Rehabilitar lo que el sistema tenía ANTES de Odín (debe ir después del
+  # barrido; los bloques `# odin-restore:` quedan a propósito en ~/.bashrc).
+  restore_external_backup_standalone || true
   rm -f "$ODIN_HOME/toolchain.local.env"
   success "[odin] Pin local eliminado ($ODIN_HOME/toolchain.local.env)"
 }

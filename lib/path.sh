@@ -79,6 +79,69 @@ unpersist_windows_user_path() {
   " >/dev/null 2>&1 || true
 }
 
+# Persiste una variable de entorno (JAVA_HOME, MAVEN_HOME) en los DOS mundos:
+# ~/.bashrc (Git Bash) con marcador `# odin: <label>` y la variable de Usuario
+# de Windows (PowerShell/CMD/IntelliJ/VS Code leen esa, no el .bashrc).
+persist_env_var() {
+  local name="$1" posix_value="$2" label="$3"
+  local bashrc="$HOME/.bashrc" marker="# odin: $label"
+  touch "$bashrc" 2>/dev/null || true
+  if [ -f "$bashrc" ] && ! grep -qF "$marker" "$bashrc"; then
+    { echo ""; echo "$marker"; echo "export ${name}=\"${posix_value}\""; } >> "$bashrc"
+    success "${name} configurado en ~/.bashrc"
+  fi
+  if [ "$PLATFORM" = "windows" ]; then
+    persist_windows_user_env "$name" "$posix_value"
+  fi
+}
+
+# Setea la variable de entorno de Usuario de Windows ($1) a la ruta POSIX $2.
+persist_windows_user_env() {
+  local name="$1" posix_dir="$2"
+  command -v powershell.exe >/dev/null 2>&1 || return 0
+  local win_val
+  win_val="$(cygpath -w "$posix_dir" 2>/dev/null || printf '%s' "$posix_dir" | sed -E 's#^/([A-Za-z])/#\U\1:\\#; s#/#\\#g')"
+  [ -n "$win_val" ] || return 0
+  powershell.exe -NoProfile -Command "
+    \$cur = [Environment]::GetEnvironmentVariable('$name', 'User')
+    if (\$cur -ne '$win_val') {
+      [Environment]::SetEnvironmentVariable('$name', '$win_val', 'User')
+      Write-Output 'set'
+    }
+  " 2>/dev/null | grep -q '^set$' && success "${name} de Usuario de Windows actualizado: $win_val"
+  return 0
+}
+
+# Borra la variable de Usuario de Windows $1 solo si apunta bajo $2 (posix).
+unset_windows_user_env_if_under() {
+  local name="$1" posix_prefix="$2"
+  command -v powershell.exe >/dev/null 2>&1 || return 0
+  local win_prefix
+  win_prefix="$(cygpath -w "$posix_prefix" 2>/dev/null || printf '%s' "$posix_prefix" | sed -E 's#^/([A-Za-z])/#\U\1:\\#; s#/#\\#g')"
+  [ -n "$win_prefix" ] || return 0
+  powershell.exe -NoProfile -Command "
+    \$cur = [Environment]::GetEnvironmentVariable('$name', 'User')
+    if (\$cur -and (\$cur -eq '$win_prefix' -or \$cur.StartsWith('$win_prefix\\'))) {
+      [Environment]::SetEnvironmentVariable('$name', \$null, 'User')
+    }
+  " >/dev/null 2>&1 || true
+}
+
+# Quita del PATH de Usuario de Windows TODA entrada que contenga $1
+# (literal, ej. `\.odin\`). Barrido de desinstalación completa: no depende
+# de conocer cada ruta que Odín llegó a persistir.
+unpersist_windows_user_path_matching() {
+  local needle="$1"
+  command -v powershell.exe >/dev/null 2>&1 || return 0
+  powershell.exe -NoProfile -Command "
+    \$p = [Environment]::GetEnvironmentVariable('Path', 'User')
+    if (\$p) {
+      \$parts = \$p -split ';' | Where-Object { \$_ -ne '' -and \$_ -notlike '*$needle*' }
+      [Environment]::SetEnvironmentVariable('Path', (\$parts -join ';'), 'User')
+    }
+  " >/dev/null 2>&1 || true
+}
+
 download() {
   local url="$1" out="$2"
   # Mismo criterio que el loader: autenticar solo descargas de GitHub si ya

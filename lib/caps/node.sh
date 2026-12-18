@@ -16,6 +16,8 @@ ensure_node() {
       success "Node $ver ya instalado"
       prepend_path "$current_link"
       [ "$PLATFORM" != "windows" ] && prepend_path "$current_link/bin"
+      persist_path "$(win_to_posix "$current_link")" "Odin Node"
+      [ "$PLATFORM" != "windows" ] && persist_path "$(win_to_posix "$current_link/bin")" "Odin Node"
       return 0
     fi
     info "Node $ver difiere de $NODE_VERSION; se instala la versión pedida."
@@ -42,7 +44,7 @@ ensure_node() {
       rm -rf "$extract"
       cap_mark_version_installed node "$NODE_VERSION" 1
       prepend_path "$current_link"
-      persist_path "$(win_to_posix "$base")" "Odin Node"
+      persist_path "$(win_to_posix "$current_link")" "Odin Node"
       ;;
     mac)
       local arch_tag="x64"; [ "$ARCH_NORM" = "arm64" ] && arch_tag="arm64"
@@ -58,7 +60,7 @@ ensure_node() {
       mv "$inner" "$dest" || { error "No se pudo mover Node a $dest"; rm -rf "$extract"; return 1; }
       rm -rf "$extract"
       cap_mark_version_installed node "$NODE_VERSION" 1
-      prepend_path "$current_link/bin"; persist_path "$(win_to_posix "$base/bin")" "Odin Node"
+      prepend_path "$current_link/bin"; persist_path "$(win_to_posix "$current_link/bin")" "Odin Node"
       ;;
     linux)
       local arch_tag="x64"; [ "$ARCH_NORM" = "arm64" ] && arch_tag="arm64"
@@ -74,7 +76,7 @@ ensure_node() {
       mv "$inner" "$dest" || { error "No se pudo mover Node a $dest"; rm -rf "$extract"; return 1; }
       rm -rf "$extract"
       cap_mark_version_installed node "$NODE_VERSION" 1
-      prepend_path "$current_link/bin"; persist_path "$(win_to_posix "$base/bin")" "Odin Node"
+      prepend_path "$current_link/bin"; persist_path "$(win_to_posix "$current_link/bin")" "Odin Node"
       ;;
   esac
   hash -r 2>/dev/null || true

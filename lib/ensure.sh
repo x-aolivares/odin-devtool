@@ -6,6 +6,9 @@ ensure_one() {
   path="$(cap_path "$cap")"
 
   info "[$cap] asegurando (version objetivo: $version) para servicio '$service' ..."
+  # Antes de tocar nada: si ya hay una instalación del sistema para esta
+  # dependencia, respaldarla para poder rehabilitarla al desinstalar Odín.
+  backup_external_install "$cap" || true
   if cap_ensure "$cap"; then
     # La versión asegurada queda instalada y activa (lado a lado en disco).
     if cap_is_versioned "$cap"; then

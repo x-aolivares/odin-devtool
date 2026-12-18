@@ -64,8 +64,17 @@ remove_dependency_install() {
         unpersist_windows_user_path "$path"
         unpersist_windows_user_path "$path/Scripts"
         unpersist_windows_user_path "$path/bin"
+        unpersist_windows_user_path "$path/current"
+        unpersist_windows_user_path "$path/current/Scripts"
+        unpersist_windows_user_path "$path/current/bin"
+        unpersist_windows_user_path "$path/current/kafka-core/bin"
         ;;
     esac
+  fi
+  # Si antes de Odín había una instalación del sistema de esta dependencia,
+  # rehabilitarla (PATH de Windows + Git Bash) y consumir el respaldo.
+  if restore_external_install "$cap"; then
+    clear_external_backup "$cap"
   fi
 }
 
@@ -267,12 +276,29 @@ uninstall_odin_itself() {
   # 1) El comando.
   rm -f "$ODIN_HOME/bin/odin"
   success "Comando 'odin' eliminado ($ODIN_HOME/bin/odin)"
-  # 1b) PATH de Usuario de Windows (inverso de persist_path).
+  # 1b) PATH de Usuario de Windows (inverso de persist_path): fuera TODA
+  # entrada bajo ~/.odin (bin + tools/<dep> en todos sus layouts), no solo
+  # bin/. Y fuera los JAVA_HOME/MAVEN_HOME de Usuario que apunten a Odín.
   if [ "$PLATFORM" = "windows" ]; then
     unpersist_windows_user_path "$(win_to_posix "$ODIN_HOME/bin")"
+    unpersist_windows_user_path_matching '\.odin\'
+    unset_windows_user_env_if_under JAVA_HOME "$(win_to_posix "$ODIN_HOME")"
+    unset_windows_user_env_if_under MAVEN_HOME "$(win_to_posix "$ODIN_HOME")"
   fi
   # 2) PATH/bloques en ~/.bashrc.
   remove_odin_bashrc_blocks
+  # 2b) Rehabilitar las instalaciones del sistema respaldadas antes de que
+  # Odín instalara sus versiones (PATH de Windows + Git Bash + env vars).
+  # Va DESPUÉS del barrido: lo restaurado es externo y no vuelve a entrar
+  # ninguna ruta de Odín. Los bloques `# odin-restore:` quedan en ~/.bashrc
+  # a propósito (no son bloques `# odin:`).
+  if restore_all_external_installs; then
+    info "Respaldo externo consumido: las rutas del sistema quedaron rehabilitadas en PATH/env."
+    if [ "$purge" != "1" ]; then
+      local _f
+      for _f in "$(external_dir)"/*.env; do [ -f "$_f" ] && rm -f "$_f"; done
+    fi
+  fi
   # 3) Pin local.
   rm -f "$TOOLCHAIN_LOCAL_FILE"
   success "Pin local eliminado ($TOOLCHAIN_LOCAL_FILE)"

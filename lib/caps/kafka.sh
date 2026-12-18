@@ -42,4 +42,9 @@ ensure_kafka() {
     success "Kafdrop UI ya presente"
   fi
   cap_mark_version_installed kafka "$KAFKA_VERSION" 1
+  # Kafka no persistía PATH (lo hacía Horus por su cuenta): ahora lo persiste
+  # Odín, en current/ (layout versionado), para Git Bash y Windows/PowerShell.
+  local current_link; current_link="$(cap_current_link kafka)"
+  prepend_path "$current_link/kafka-core/bin"
+  persist_path "$(win_to_posix "$current_link/kafka-core/bin")" "Odin Kafka"
 }

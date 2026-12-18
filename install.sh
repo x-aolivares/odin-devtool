@@ -110,7 +110,7 @@ odin_maybe_remote_refresh "$@"
 # one-liner (`bash <(curl …)`), no hay repo local: cada módulo se baja desde
 # la misma base remota que el propio install.sh. En ambos casos el resultado
 # es idéntico; si un módulo no se puede cargar, se aborta — nunca a medias.
-ODIN_MODULES="lib/common.sh lib/toolchain.sh lib/path.sh lib/registry.sh lib/versions.sh lib/repos.sh lib/caps/python.sh lib/caps/node.sh lib/caps/java.sh lib/caps/maven.sh lib/caps/awscli.sh lib/caps/session-manager.sh lib/caps/kafka.sh lib/dispatch.sh lib/ensure.sh lib/release.sh lib/uninstall.sh lib/report.sh lib/cli.sh"
+ODIN_MODULES="lib/common.sh lib/toolchain.sh lib/path.sh lib/external.sh lib/registry.sh lib/versions.sh lib/repos.sh lib/caps/python.sh lib/caps/node.sh lib/caps/java.sh lib/caps/maven.sh lib/caps/awscli.sh lib/caps/session-manager.sh lib/caps/kafka.sh lib/dispatch.sh lib/ensure.sh lib/release.sh lib/uninstall.sh lib/report.sh lib/cli.sh"
 
 odin_load_modules() {
   local src_dir="" mod base

@@ -106,6 +106,15 @@ ensure_python() {
       prepend_path "$current_link"
       [ "$PLATFORM" = "windows" ] && [ -d "$dest/Scripts" ] && prepend_path "$current_link/Scripts"
       [ "$PLATFORM" != "windows" ] && prepend_path "$current_link/bin"
+      # Repersistir también en el camino rápido: si el PATH de Windows/.bashrc
+      # se limpió, la próxima sesión PowerShell/apps debe seguir resolviendo
+      # a este Python (current/, no la base del layout versionado).
+      persist_path "$(win_to_posix "$current_link")" "Odin Python"
+      if [ "$PLATFORM" = "windows" ]; then
+        [ -d "$dest/Scripts" ] && persist_path "$(win_to_posix "$current_link/Scripts")" "Odin Python Scripts"
+      else
+        persist_path "$(win_to_posix "$current_link/bin")" "Odin Python"
+      fi
       hash -r 2>/dev/null || true
       return 0
     fi
@@ -138,8 +147,8 @@ ensure_python() {
       cap_mark_version_installed python "$PYTHON_VERSION" 1
       prepend_path "$current_link"
       prepend_path "$current_link/Scripts"
-      persist_path "$(win_to_posix "$base")" "Odin Python"
-      persist_path "$(win_to_posix "$base/Scripts")" "Odin Python Scripts"
+      persist_path "$(win_to_posix "$current_link")" "Odin Python"
+      persist_path "$(win_to_posix "$current_link/Scripts")" "Odin Python Scripts"
       ;;
     mac|linux)
       # 1) Python del sistema/PATH que cumple exactamente.
@@ -154,7 +163,7 @@ ensure_python() {
             ln -sf "python3" "$dest/bin/python" 2>/dev/null || true
             cap_mark_version_installed python "$_ver" 1
             prepend_path "$current_link/bin"
-            persist_path "$(win_to_posix "$base/bin")" "Odin Python"
+            persist_path "$(win_to_posix "$current_link/bin")" "Odin Python"
             success "Python del sistema cumple ($_ver)"
             return 0
           fi
@@ -173,7 +182,7 @@ ensure_python() {
             ln -sf "python3" "$dest/bin/python" 2>/dev/null || true
             cap_mark_version_installed python "$_ver" 1
             prepend_path "$current_link/bin"
-            persist_path "$(win_to_posix "$base/bin")" "Odin Python"
+            persist_path "$(win_to_posix "$current_link/bin")" "Odin Python"
             success "Python (uv) cumple ($_ver): $_uvpy"
             return 0
           fi
@@ -191,7 +200,7 @@ ensure_python() {
             ln -sf "python3" "$dest/bin/python" 2>/dev/null || true
             cap_mark_version_installed python "${_ver:-$PYTHON_VERSION}" 1
             prepend_path "$current_link/bin"
-            persist_path "$(win_to_posix "$base/bin")" "Odin Python"
+            persist_path "$(win_to_posix "$current_link/bin")" "Odin Python"
             success "Python $PYTHON_VERSION instalado via uv ($_uvpy)"
             return 0
           fi
@@ -207,7 +216,7 @@ ensure_python() {
           ln -sf "python3" "$dest/bin/python" 2>/dev/null || true
           cap_mark_version_installed python "$_ver" 1
           prepend_path "$current_link/bin"
-          persist_path "$(win_to_posix "$base/bin")" "Odin Python"
+          persist_path "$(win_to_posix "$current_link/bin")" "Odin Python"
           success "Python del sistema aceptado ($_ver)"
           return 0
         fi

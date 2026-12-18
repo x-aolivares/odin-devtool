@@ -16,7 +16,11 @@ ensure_java() {
         cap_mark_version_installed java "$required_major" 1
         success "Java ${ver} ya instalado por Odin ($dest)"
         prepend_path "$current_link/bin"
+        persist_path "$(win_to_posix "$current_link/bin")" "Java"
         export JAVA_HOME="$(win_to_posix "$current_link")"
+        if [ "$PLATFORM" = "windows" ]; then
+          persist_windows_user_env JAVA_HOME "$(win_to_posix "$current_link")"
+        fi
         return 0
         ;;
     esac
@@ -74,7 +78,7 @@ ensure_java() {
   local bin_dir="$dest/bin"
   if [ -d "$bin_dir" ]; then
     prepend_path "$current_link/bin"
-    persist_path "$(win_to_posix "$base/bin")" "Java"
+    persist_path "$(win_to_posix "$current_link/bin")" "Java"
     # JAVA_HOME debe apuntar al JDK real (contiene bin/java), no al raíz del layout.
     local java_home_target="$current_link"
     export JAVA_HOME="$(win_to_posix "$java_home_target")"
@@ -92,6 +96,11 @@ ensure_java() {
           { print }
         ' "$bashrc" > "$_tmp_bashrc" && mv "$_tmp_bashrc" "$bashrc"
       fi
+    fi
+    # PowerShell/IntelliJ/VS Code no leen ~/.bashrc: JAVA_HOME también va a
+    # la variable de Usuario de Windows.
+    if [ "$PLATFORM" = "windows" ]; then
+      persist_windows_user_env JAVA_HOME "$(win_to_posix "$java_home_target")"
     fi
     hash -r 2>/dev/null || true
     if command -v java >/dev/null 2>&1; then success "Java listo: $(java -version 2>&1 | head -n 1)"

@@ -9,15 +9,29 @@ maven_ver() {
 # Deja un Maven en el PATH (sesión + ~/.bashrc) y exporta MAVEN_HOME.
 # Sin argumento usa el gestionado por Odin; con argumento, ese home (sistema).
 maven_activate() {
-  local dest="${1:-}"
-  [ -n "$dest" ] || dest="$(cap_path_maven)"
-  prepend_path "$dest/bin"
-  persist_path "$(win_to_posix "$dest/bin")" "Maven"
-  export MAVEN_HOME="$(win_to_posix "$dest")"
+  local dest="${1:-}" home
+  if [ -n "$dest" ]; then
+    home="$dest"  # home de sistema aceptado tal cual
+  else
+    # Gestionado por Odín: el ejecutable vive en current/bin (layout
+    # versionado), no en la base. Persistir la base dejaba el PATH de
+    # Windows sin efecto (PowerShell seguía resolviendo al Maven viejo).
+    home="$(cap_current_link maven)"
+    [ -d "$home/bin" ] || home="$(cap_path_maven)"
+    dest="$home"
+  fi
+  prepend_path "$home/bin"
+  persist_path "$(win_to_posix "$home/bin")" "Maven"
+  export MAVEN_HOME="$(win_to_posix "$home")"
   local bashrc="$HOME/.bashrc" marker="# odin: MAVEN_HOME"
   if [ -f "$bashrc" ] && ! grep -qF "$marker" "$bashrc"; then
-    { echo ""; echo "$marker"; echo "export MAVEN_HOME=\"$(win_to_posix "$dest")\""; } >> "$bashrc"
+    { echo ""; echo "$marker"; echo "export MAVEN_HOME=\"$(win_to_posix "$home")\""; } >> "$bashrc"
     success "MAVEN_HOME configurado en ~/.bashrc"
+  fi
+  # PowerShell/IntelliJ/VS Code no leen ~/.bashrc: MAVEN_HOME también va a
+  # la variable de Usuario de Windows.
+  if [ "$PLATFORM" = "windows" ]; then
+    persist_windows_user_env MAVEN_HOME "$(win_to_posix "$home")"
   fi
 }
 
