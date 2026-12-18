@@ -2,6 +2,23 @@
 cap_version_node() { echo "$NODE_VERSION"; }
 cap_path_node()    { echo "$TOOLS_DIR/node"; }
 
+# En Windows, PowerShell resuelve npm.ps1 ANTES que npm.cmd en el mismo
+# directorio, y la Execution Policy (Restricted por defecto) bloquea el
+# .ps1: `npm`/`npx` no corren en PowerShell. Los .cmd son el equivalente
+# oficial y no están bloqueados: se retiran los shims .ps1 del Node
+# gestionado (raíz de la versión; current/ apunta ahí) al instalar y al
+# reusar, sin tocar la Execution Policy del usuario.
+node_remove_ps1_shims() {
+  local dest="$1" f removed=0
+  [ "$PLATFORM" = "windows" ] || return 0
+  for f in "$dest"/*.ps1; do
+    [ -f "$f" ] || continue
+    rm -f "$f" && removed=1
+  done
+  [ "$removed" = "1" ] && info "[node] shims .ps1 retirados ($dest): PowerShell usará npm.cmd/npx.cmd"
+  return 0
+}
+
 ensure_node() {
   local base; base="$(cap_path_node)"
   cap_migrate_legacy_layout node ""
@@ -13,6 +30,7 @@ ensure_node() {
     local ver; ver="$($nodecmd -v 2>/dev/null | tr -d 'v\r' || true)"
     if [[ "$ver" == "$NODE_VERSION"* ]]; then
       cap_mark_version_installed node "$ver" 1
+      node_remove_ps1_shims "$dest"
       success "Node $ver ya instalado"
       prepend_path "$current_link"
       [ "$PLATFORM" != "windows" ] && prepend_path "$current_link/bin"
@@ -42,6 +60,7 @@ ensure_node() {
       rm -rf "$dest" || { error "No se pudo limpiar $dest"; rm -rf "$extract"; return 1; }
       mv "$inner" "$dest" || { error "No se pudo mover Node a $dest"; rm -rf "$extract"; return 1; }
       rm -rf "$extract"
+      node_remove_ps1_shims "$dest"
       cap_mark_version_installed node "$NODE_VERSION" 1
       prepend_path "$current_link"
       persist_path "$(win_to_posix "$current_link")" "Odin Node"
