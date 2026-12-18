@@ -43,6 +43,30 @@ remove_dependency_install() {
   # $1 = cap
   local cap="$1" path
   path="$(reg_get_field "$cap" path)"
+  # Dependencias "en paquete" dentro de OTRO runtime (awscli vive en el
+  # Python de Odín; npm/angular en su Node): su `path` registrado es el
+  # directorio del runtime compartido. Borrarlo acá eliminaría Python/Node
+  # enteros. Para estas caps solo se desinstala el paquete, nunca el dir.
+  case "$cap" in
+    awscli|npm|angular)
+      info "[$cap] es un paquete dentro de otro runtime: se desinstala el paquete, no el directorio $path"
+      if [ "$cap" = "awscli" ]; then
+        local _py=""
+        for _py in "$TOOLS_DIR/python/current/python.exe" "$TOOLS_DIR/python/current/bin/python3" "$TOOLS_DIR/python/python.exe"; do
+          [ -x "$_py" ] && { "$_py" -m pip uninstall -y awscli >/dev/null 2>&1 || true; break; }
+        done
+      else
+        local _npm=""
+        for _npm in "$TOOLS_DIR/node/current/npm.cmd" "$TOOLS_DIR/node/current/bin/npm" "$TOOLS_DIR/node/current/npm"; do
+          [ -e "$_npm" ] && { "$_npm" uninstall -g "$([ "$cap" = "angular" ] && echo @angular/cli || echo npm)" >/dev/null 2>&1 || true; break; }
+        done
+      fi
+      rm -f "$(reg_file "$cap")"
+      clear_local_pin "$cap"
+      restore_external_install "$cap" && clear_external_backup "$cap"
+      return 0
+      ;;
+  esac
   [ -n "$path" ] || path="$(cap_path "$cap")"
   if [ -n "$path" ] && [ -e "$path" ]; then
     info "[$cap] eliminando $path ..."
@@ -273,6 +297,15 @@ uninstall_odin_itself() {
   # $1 = --purge (1/0): borra también tools/ y state/.
   local purge="${1:-0}"
   info "Desinstalando Odín (comando + estado)..."
+  # Contrato entre servicios: Odín es la base de Horus/Ares. Si siguen
+  # registrados, avisar que quedan sin runtime (el orden sano de baja es
+  # Ares/Horus primero, Odín último) — pero no bloquear: Odín manda.
+  local _repo _still=""
+  for _repo in "$STATE_DIR/repos"/*.path "$ODIN_HOME/state/repos"/*.path; do
+    [ -f "$_repo" ] || continue
+    [ -d "$(cat "$_repo" 2>/dev/null)" ] && _still="${_still} $(basename "$_repo" .path)"
+  done
+  [ -n "$_still" ] && warn "OJO: siguen registrados proyectos sobre Odín:$_still — sin Odín no corren. La baja limpia es: ares/horus primero, odin al final."
   # 1) El comando.
   rm -f "$ODIN_HOME/bin/odin"
   success "Comando 'odin' eliminado ($ODIN_HOME/bin/odin)"

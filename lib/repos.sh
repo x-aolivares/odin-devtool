@@ -59,7 +59,19 @@ registered_repo() {
   proj="$(normalize_project "${1:-}")"
   [ -n "$proj" ] || return 0
   f="$(repo_file "$proj")"
-  [ -f "$f" ] || return 0
+  if [ ! -f "$f" ]; then
+    # Compat: instalaciones viejas escribían en state/repos/ (fuera de deps/).
+    # Se lee como fallback y se migra al canónico registrando la ruta.
+    local legacy="$ODIN_HOME/state/repos/$proj.path"
+    [ -f "$legacy" ] || return 0
+    f="$legacy"
+    dir="$(head -n 1 "$f" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+    if [ -n "$dir" ] && [ -d "$dir" ]; then
+      register_repo "$proj" "$dir"
+      printf '%s' "$dir"
+    fi
+    return 0
+  fi
   dir="$(head -n 1 "$f" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
   [ -n "$dir" ] && [ -d "$dir" ] || return 0
   printf '%s' "$dir"

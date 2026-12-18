@@ -7,7 +7,7 @@ ensure_awscli() {
   # Microsoft Store ("Python was not found"), que esta en el PATH pero no corre.
   local py=""
   local cand
-  for cand in "$TOOLS_DIR/python/python.exe" "$TOOLS_DIR/python/bin/python3" python3 python; do
+  for cand in "$TOOLS_DIR/python/current/python.exe" "$TOOLS_DIR/python/current/bin/python3" "$TOOLS_DIR/python/python.exe" "$TOOLS_DIR/python/bin/python3" python3 python; do
     if [ -x "$cand" ] || command -v "$cand" >/dev/null 2>&1; then
       if "$cand" -V >/dev/null 2>&1; then py="$cand"; break; fi
     fi
