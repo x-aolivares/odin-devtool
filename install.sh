@@ -181,6 +181,7 @@ UNINSTALL_SERVICE="user"
 INSTALL_MODE=""
 INSTALL_ALL=0
 DO_SWITCH=0
+DO_UPDATE=0
 SWITCH_TARGET=""
 DO_README=0
 README_PROJECT="odin"
@@ -282,6 +283,21 @@ while [ $# -gt 0 ]; do
           --remote) shift ;;  # ya refrescado arriba
           -*) error "Flag desconocida para open: $1"; usage; exit 2 ;;
           *) error "Proyecto desconocido para open: '$1' (conocidos: $KNOWN_PROJECTS)"; usage; exit 2 ;;
+        esac
+      done
+      break ;;
+    update)
+      # `odin update`: baja install.sh de master y lo ejecuta standalone
+      # (sin args): regenera wrapper, odin.cmd y función de shell. No toca
+      # dependencias ya instaladas. Vía el wrapper normal ya venimos de
+      # master; esto garantiza el comando recién publicado en el remoto.
+      DO_UPDATE=1
+      shift
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --remote|--force|-f) shift ;;
+          -*) error "Flag desconocida para update: $1"; usage; exit 2 ;;
+          *) error "Argumento desconocido para update: '$1'"; usage; exit 2 ;;
         esac
       done
       break ;;
@@ -456,6 +472,19 @@ main() {
     exit $?
   fi
 
+  # `odin update`: reejecuta el install.sh remoto de master (solo comando).
+  if [ "$DO_UPDATE" -eq 1 ]; then
+    if [ "${ODIN_UPDATE_REFRESHED:-0}" = "1" ]; then
+      install_standalone
+      exit 0
+    fi
+    local _upd_tmp
+    _upd_tmp="$(mktemp "$ODIN_HOME/install-update.XXXXXX.sh")"
+    download "$ODIN_INSTALL_URL" "$_upd_tmp" || { error "No se pudo descargar $ODIN_INSTALL_URL para actualizar"; exit 1; }
+    info "Actualizando el comando 'odin' desde master ..."
+    ODIN_UPDATE_REFRESHED=1 exec bash "$_upd_tmp"
+  fi
+
   # `odin switch --dependencies dep:versión`: cambia la versión activa sin
   # descargar (solo re-apunta current + .state + pin local).
   if [ "$DO_SWITCH" -eq 1 ]; then
@@ -515,7 +544,7 @@ main() {
   # y nunca llegan acá.
   if [ -z "$SERVICE" ] && [ "$RELEASE" -eq 0 ] && [ "$LIST" -eq 0 ] \
     && [ "$SHOW_SERVICES" -eq 0 ] && [ "$SHOW_DEPENDENCIES" -eq 0 ] \
-    && [ "$SHOW_VERSION" -eq 0 ] && [ "$DO_UNINSTALL" -eq 0 ] && [ "$DO_OPEN" -eq 0 ] && [ "$DO_SWITCH" -eq 0 ] && [ "$DO_README" -eq 0 ] \
+    && [ "$SHOW_VERSION" -eq 0 ] && [ "$DO_UNINSTALL" -eq 0 ] && [ "$DO_OPEN" -eq 0 ] && [ "$DO_SWITCH" -eq 0 ] && [ "$DO_README" -eq 0 ] && [ "$DO_UPDATE" -eq 0 ] \
     && [ "$INSTALL_ALL" -eq 0 ] \
     && [ "${#NEEDS[@]}" -eq 0 ]; then
     install_standalone

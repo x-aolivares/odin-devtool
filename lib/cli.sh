@@ -9,6 +9,7 @@ Uso:
   odin install python:3.15.3
   odin install python:3.15.3,awscli:1.48.15
   odin install --dependencies --all [--remote]
+  odin update                   # reejecuta el install.sh remoto de master (solo el comando)
   odin switch --dependencies python:3.14.3
   odin uninstall python
   odin uninstall --all
