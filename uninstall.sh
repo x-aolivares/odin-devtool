@@ -109,10 +109,14 @@ _win_from_posix() {
 
 sweep_windows_user_path() {
   command -v powershell.exe >/dev/null 2>&1 || return 0
+  # Acotado a ESTE ODIN_HOME (nunca un genérico *.odin\*): no tocar entradas
+  # de otra instalación de Odín en la misma máquina.
+  local win_home; win_home="$(_win_from_posix "$ODIN_HOME")"
+  [ -n "$win_home" ] || return 0
   powershell.exe -NoProfile -Command "
     \$p = [Environment]::GetEnvironmentVariable('Path', 'User')
     if (\$p) {
-      \$parts = \$p -split ';' | Where-Object { \$_ -ne '' -and \$_ -notlike '*\.odin\*' }
+      \$parts = \$p -split ';' | Where-Object { \$_ -ne '' -and \$_ -notlike '*$win_home*' }
       [Environment]::SetEnvironmentVariable('Path', (\$parts -join ';'), 'User')
     }
   " >/dev/null 2>&1 || true

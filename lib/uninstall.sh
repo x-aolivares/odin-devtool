@@ -314,7 +314,9 @@ uninstall_odin_itself() {
   # bin/. Y fuera los JAVA_HOME/MAVEN_HOME de Usuario que apunten a Odín.
   if [ "$PLATFORM" = "windows" ]; then
     unpersist_windows_user_path "$(win_to_posix "$ODIN_HOME/bin")"
-    unpersist_windows_user_path_matching '\.odin\'
+    # Acotado a ESTE ODIN_HOME: un barrido global *.odin\* borraría también
+    # entradas de otra instalación de Odín (ej. una temporal de pruebas).
+    unpersist_windows_user_path_matching "$(win_to_posix "$ODIN_HOME")"
     unset_windows_user_env_if_under JAVA_HOME "$(win_to_posix "$ODIN_HOME")"
     unset_windows_user_env_if_under MAVEN_HOME "$(win_to_posix "$ODIN_HOME")"
   fi

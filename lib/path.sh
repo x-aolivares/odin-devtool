@@ -128,11 +128,15 @@ unset_windows_user_env_if_under() {
 }
 
 # Quita del PATH de Usuario de Windows TODA entrada que contenga $1
-# (literal, ej. `\.odin\`). Barrido de desinstalación completa: no depende
-# de conocer cada ruta que Odín llegó a persistir.
+# (literal; se pasa la ruta POSIX del ODIN_HOME propio, convertida acá a
+# Windows). Barrido de desinstalación completa acotado a esta instalación:
+# no depende de conocer cada ruta persistida, pero jamás toca entradas de
+# OTRO Odín (el needle nunca debe ser un genérico tipo `\.odin\`).
 unpersist_windows_user_path_matching() {
-  local needle="$1"
+  local needle_posix="$1" needle
   command -v powershell.exe >/dev/null 2>&1 || return 0
+  needle="$(cygpath -w "$needle_posix" 2>/dev/null || printf '%s' "$needle_posix" | sed -E 's#^/([A-Za-z])/#\U\1:\\#; s#/#\\#g')"
+  [ -n "$needle" ] || return 0
   powershell.exe -NoProfile -Command "
     \$p = [Environment]::GetEnvironmentVariable('Path', 'User')
     if (\$p) {
