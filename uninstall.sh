@@ -177,7 +177,7 @@ restore_external_backup_standalone() {
 
 uninstall_odin_command() {
   info "[odin] Desinstalando el comando 'odin' ..."
-  rm -f "$ODIN_HOME/bin/odin"
+  rm -f "$ODIN_HOME/bin/odin" "$ODIN_HOME/bin/odin.cmd"
   rmdir "$ODIN_HOME/bin" 2>/dev/null || true
   success "[odin] Comando 'odin' eliminado ($ODIN_HOME/bin/odin)"
   # Windows: fuera TODA entrada de Odín del PATH de Usuario (antes solo se

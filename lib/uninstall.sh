@@ -307,7 +307,7 @@ uninstall_odin_itself() {
   done
   [ -n "$_still" ] && warn "OJO: siguen registrados proyectos sobre Odín:$_still — sin Odín no corren. La baja limpia es: ares/horus primero, odin al final."
   # 1) El comando.
-  rm -f "$ODIN_HOME/bin/odin"
+  rm -f "$ODIN_HOME/bin/odin" "$ODIN_HOME/bin/odin.cmd"
   success "Comando 'odin' eliminado ($ODIN_HOME/bin/odin)"
   # 1b) PATH de Usuario de Windows (inverso de persist_path): fuera TODA
   # entrada bajo ~/.odin (bin + tools/<dep> en todos sus layouts), no solo
