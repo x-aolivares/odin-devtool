@@ -133,27 +133,27 @@ ensure_odin_wrapper() {
   # Nota: `odin open` (cd en la sesión) solo funciona completo en bash (función abajo).
   if [ "$PLATFORM" = "windows" ]; then
     local wrapper_cmd="$ODIN_HOME/bin/odin.cmd"
+    # La ruta va en formato POSIX (/c/...): Git Bash no abre el script si se
+    # le pasa la ruta Windows (C:\...). Y sin bloque if(): %errorlevel% ahí
+    # se expande al parsear (antes de correr bash) y el exit code salía mal.
+    local odin_sh_posix; odin_sh_posix="$(win_to_posix "$ODIN_HOME/bin/odin")"
     {
-      printf '%s
-' '@echo off'
-      printf '%s
-' 'setlocal'
-      printf '%s
-' 'set "ODIN_SH=%USERPROFILE%\.odin\bin\odin"'
-      printf '%s
-' 'where bash >nul 2>nul'
-      printf '%s
-' 'if %errorlevel%==0 ('
-      printf '%s
-' '  bash "%ODIN_SH%" %*'
-      printf '%s
-' '  exit /b %errorlevel%'
-      printf '%s
-' ')'
-      printf '%s
-' 'echo [odin] No se encontro bash en PATH. Instala Git for Windows o ejecuta desde Git Bash. 1>&2'
-      printf '%s
-' 'exit /b 1'
+      printf '%s\n' '@echo off'
+      printf '%s\n' 'setlocal'
+      printf '%s\n' "set \"ODIN_SH=$odin_sh_posix\""
+      printf '%s\n' 'set "GITBASH=%ProgramFiles%\Git\bin\bash.exe"'
+      printf '%s\n' 'if not exist "%GITBASH%" set "GITBASH=%ProgramFiles(x86)%\Git\bin\bash.exe"'
+      printf '%s\n' 'if exist "%GITBASH%" goto usegit'
+      printf '%s\n' 'where bash >nul 2>nul'
+      printf '%s\n' 'if errorlevel 1 goto nobash'
+      printf '%s\n' 'bash "%ODIN_SH%" %*'
+      printf '%s\n' 'exit /b %ERRORLEVEL%'
+      printf '%s\n' ':usegit'
+      printf '%s\n' '"%GITBASH%" "%ODIN_SH%" %*'
+      printf '%s\n' 'exit /b %ERRORLEVEL%'
+      printf '%s\n' ':nobash'
+      printf '%s\n' 'echo [odin] No se encontro bash en PATH. Instala Git for Windows o ejecuta desde Git Bash. 1>&2'
+      printf '%s\n' 'exit /b 1'
     } > "$wrapper_cmd"
   fi
   prepend_path "$(win_to_posix "$bin_dir")"
